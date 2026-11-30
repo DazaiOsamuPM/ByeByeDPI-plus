@@ -26,6 +26,7 @@ import io.github.romanvht.byedpi.utility.DomainListUtils
 import io.github.romanvht.byedpi.utility.HistoryUtils
 import io.github.romanvht.byedpi.utility.PermissionUtils
 import io.github.romanvht.byedpi.utility.getCmdArgs
+import io.github.romanvht.byedpi.utility.getCmdEnable
 import io.github.romanvht.byedpi.utility.getPreferences
 import io.github.romanvht.byedpi.utility.mode
 import io.github.romanvht.byedpi.utility.registerNotificationChannel
@@ -33,12 +34,13 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Main-process part of self-healing: switches failing services to their next strategy */
+/** Main-process coordination for checks, per-network plans and self-healing. */
 object SelfHealing {
     const val PREF_ENABLED = "self_heal_enabled"
     const val PREF_INTERVAL = "self_heal_interval"
@@ -49,6 +51,23 @@ object SelfHealing {
     private const val NOTIFICATION_ID = 7
     private const val MAX_HEALS = 4
     private const val HEAL_WINDOW = 6 * 60 * 60 * 1000L
+    private const val PROFILE_RETEST_WINDOW = 10 * 60 * 1000L
+
+    enum class ActionStatus {
+        SUCCESS, NO_PLAN, NOT_RUNNING, INACTIVE, NO_CHANGES, BUSY, RESTART_NEEDED, FAILED
+    }
+
+    data class ActionOutcome(val status: ActionStatus, val count: Int = 0)
+
+    private data class Baseline(val passed: Int, val total: Int) {
+        val ratio: Double get() = if (total > 0) passed.toDouble() / total else 0.0
+    }
+
+    private data class Verification(
+        val kept: List<String>,
+        val rolledBack: List<String>,
+        val restartNeeded: Boolean,
+    )
 
     private val mutex = Mutex()
     private val scope = CoroutineScope(
@@ -57,16 +76,19 @@ object SelfHealing {
         }
     )
     private var retestMode: Mode? = null
+    private var profileRetest: Pair<String, Long>? = null
 
-    /** Builds a plan for the active domain lists out of strategy test results */
+    /** Builds a plan for the active domain lists out of strategy test results. */
     fun buildPlan(context: Context, results: List<StrategyResult>): ServicePlan? {
         val services = DomainListUtils.getLists(context)
             .filter { it.isActive && it.domains.isNotEmpty() }
             .map { ServicePlanner.ServiceInput(it.id, it.name, it.domains) }
-        return ServicePlanner.build(services, results.filter { it.isCompleted })
+        return ServicePlanner.build(services, results.filter { it.isCompleted })?.also {
+            it.networkProfile = NetworkProfiles.current(context)
+        }
     }
 
-    /** Stores the plan and makes its command the active command line */
+    /** Stores the plan and makes its command the active command line. */
     fun savePlan(context: Context, plan: ServicePlan) {
         ServicePlanStore.save(context, plan)
         context.getPreferences().edit(commit = true) {
@@ -75,33 +97,160 @@ object SelfHealing {
         }
     }
 
+    /** Records scheduled native-process checks without changing any selected strategy. */
+    suspend fun onHealthResults(
+        context: Context,
+        command: String,
+        network: String,
+        results: List<ServiceHealthResult>,
+    ) = mutex.withLock {
+        val app = context.applicationContext
+        val plan = withContext(Dispatchers.IO) { ServicePlanStore.load(app) } ?: return@withLock
+        if (plan.command != command || plan.networkProfile != network) return@withLock
+        withContext(Dispatchers.IO) {
+            applyHealthResults(app, plan, results, "check")
+            ServicePlanStore.save(app, plan)
+        }
+    }
+
+    /** Runs an on-demand check through the currently running local proxy. */
+    suspend fun checkNow(context: Context): ActionOutcome = mutex.withLock {
+        val app = context.applicationContext
+        if (TestService.isRunning) return@withLock ActionOutcome(ActionStatus.BUSY)
+        if (NativeEngine.running(app) == null) return@withLock ActionOutcome(ActionStatus.NOT_RUNNING)
+        val prefs = app.getPreferences()
+        val plan = withContext(Dispatchers.IO) { ServicePlanStore.load(app) }
+            ?: return@withLock ActionOutcome(ActionStatus.NO_PLAN)
+        if (!prefs.getCmdEnable() || prefs.getCmdArgs().trim() != plan.command.trim()) {
+            return@withLock ActionOutcome(ActionStatus.INACTIVE)
+        }
+        val watched = plan.services.filter { it.currentCommand != null && it.canaries.isNotEmpty() }
+        if (watched.isEmpty()) return@withLock ActionOutcome(ActionStatus.NO_CHANGES)
+        try {
+            val config = withContext(Dispatchers.IO) { NativeEngine.configuration(app) }
+            val results = withContext(Dispatchers.IO) {
+                ServiceHealthChecker(config.host, config.port).check(watched)
+            }
+            withContext(Dispatchers.IO) {
+                applyHealthResults(app, plan, results, "manual_check")
+                ServicePlanStore.save(app, plan)
+            }
+            ActionOutcome(ActionStatus.SUCCESS, results.size)
+        } catch (e: Exception) {
+            Log.e(TAG, "Manual health check failed", e)
+            ActionOutcome(ActionStatus.FAILED)
+        }
+    }
+
+    /** Restores the previous candidates from the latest automatic switch group. */
+    suspend fun rollbackLatest(context: Context): ActionOutcome = mutex.withLock {
+        val app = context.applicationContext
+        val plan = loadActivePlan(app) ?: return@withLock ActionOutcome(ActionStatus.NO_PLAN)
+        if (!isActive(app, plan)) return@withLock ActionOutcome(ActionStatus.INACTIVE)
+        val candidates = plan.services.filter {
+            it.previousCurrent in it.candidates.indices && it.previousCurrent != it.current
+        }
+        if (candidates.isEmpty()) return@withLock ActionOutcome(ActionStatus.NO_CHANGES)
+        val latest = candidates.maxOf { it.lastSwitchAt }
+        val selected = candidates.filter { it.lastSwitchAt == latest }
+        val now = System.currentTimeMillis()
+        withContext(Dispatchers.IO) {
+            for (service in selected) {
+                if (ServicePlanner.rollback(plan, service.id)) {
+                    service.switchingPaused = true
+                    service.lastSwitchAt = now
+                    service.lastSwitchReason = "manual_rollback"
+                    DiagnosticJournal.record(app, "rollback", service.id, service.name,
+                        plan.networkProfile, "manual", "previous_strategy", now)
+                }
+            }
+            savePlan(app, plan)
+        }
+        restartAfterAction(app, selected.size)
+    }
+
+    /** Restores the best candidates, resumes automatic switching and clears rate-limit history. */
+    suspend fun reset(context: Context): ActionOutcome = mutex.withLock {
+        val app = context.applicationContext
+        val plan = loadActivePlan(app) ?: return@withLock ActionOutcome(ActionStatus.NO_PLAN)
+        if (!isActive(app, plan)) return@withLock ActionOutcome(ActionStatus.INACTIVE)
+        withContext(Dispatchers.IO) {
+            ServicePlanner.reset(plan)
+            savePlan(app, plan)
+            DiagnosticJournal.record(app, "reset", network = plan.networkProfile, outcome = "best_strategies")
+        }
+        restartAfterAction(app, plan.services.size)
+    }
+
+    private suspend fun restartAfterAction(context: Context, count: Int): ActionOutcome {
+        val mode = NativeEngine.running(context)?.first
+            ?: return ActionOutcome(ActionStatus.SUCCESS, count)
+        return if (restart(context, mode)) ActionOutcome(ActionStatus.SUCCESS, count)
+        else ActionOutcome(ActionStatus.RESTART_NEEDED, count)
+    }
+
+    private suspend fun loadActivePlan(context: Context): ServicePlan? =
+        withContext(Dispatchers.IO) { ServicePlanStore.load(context) }
+
+    private fun isActive(context: Context, plan: ServicePlan): Boolean {
+        val prefs = context.getPreferences()
+        return prefs.getCmdEnable() && prefs.getCmdArgs().trim() == plan.command.trim()
+    }
+
+    /** Advances failing services and verifies the replacement before keeping it. */
     suspend fun onServicesFailing(context: Context, failing: List<String>, command: String) = mutex.withLock {
         val app = context.applicationContext
         if (TestService.isRunning) return@withLock
         val prefs = app.getPreferences()
         if (!prefs.getBoolean(PREF_ENABLED, true)) return@withLock
-        val plan = withContext(Dispatchers.IO) { ServicePlanStore.load(app) } ?: return@withLock
-        if (plan.command != command || prefs.getCmdArgs().trim() != plan.command.trim()) return@withLock
+        val plan = loadActivePlan(app) ?: return@withLock
+        if (plan.command != command || !isActive(app, plan)) return@withLock
 
         val now = System.currentTimeMillis()
         plan.healHistory.removeAll { now - it > HEAL_WINDOW || it > now }
         fun name(id: String) = plan.services.firstOrNull { it.id == id }?.name ?: id
+        val requested = failing.distinct()
+        val paused = requested.filter { id -> plan.services.firstOrNull { it.id == id }?.switchingPaused == true }
+        val eligible = requested - paused.toSet()
+        if (eligible.isEmpty()) {
+            withContext(Dispatchers.IO) {
+                DiagnosticJournal.record(app, "self_heal", network = plan.networkProfile,
+                    outcome = "paused", detail = "verification_rollback")
+            }
+            notify(app, app.getString(R.string.heal_paused_text, paused.joinToString { name(it) }), retest = true)
+            return@withLock
+        }
 
         if (plan.healHistory.size >= MAX_HEALS) {
-            notify(app, app.getString(R.string.heal_limit_text, failing.joinToString { name(it) }), retest = true)
+            notify(app, app.getString(R.string.heal_limit_text, eligible.joinToString { name(it) }), retest = true)
             return@withLock
         }
 
         val switched = mutableListOf<String>()
+        val switchedNames = mutableListOf<String>()
         val exhausted = mutableListOf<String>()
-        for (id in failing) {
-            if (ServicePlanner.advance(plan, id)) switched += name(id) else exhausted += name(id)
+        val baseline = HashMap<String, Baseline>()
+        for (id in eligible) {
+            val service = plan.services.firstOrNull { it.id == id } ?: continue
+            baseline[id] = Baseline(service.lastCheckPassed, service.lastCheckTotal)
+            if (ServicePlanner.advance(plan, id)) {
+                service.lastSwitchAt = now
+                service.lastSwitchReason = "health_check_failed"
+                switched += id
+                switchedNames += service.name
+            } else {
+                exhausted += service.name
+            }
         }
 
         if (switched.isEmpty()) {
             if (prefs.getBoolean(PREF_AUTO_RETEST, false)) {
                 plan.healHistory += now
-                withContext(Dispatchers.IO) { ServicePlanStore.save(app, plan) }
+                withContext(Dispatchers.IO) {
+                    ServicePlanStore.save(app, plan)
+                    DiagnosticJournal.record(app, "self_heal", network = plan.networkProfile,
+                        outcome = "retest", detail = "candidates_exhausted")
+                }
                 startRetest(app)
             } else {
                 notify(app, app.getString(R.string.heal_exhausted_text, exhausted.joinToString()), retest = true)
@@ -110,18 +259,161 @@ object SelfHealing {
         }
 
         plan.healHistory += now
-        withContext(Dispatchers.IO) { savePlan(app, plan) }
+        withContext(Dispatchers.IO) {
+            savePlan(app, plan)
+            for (id in switched) {
+                val service = plan.services.first { it.id == id }
+                DiagnosticJournal.record(app, "switch", id, service.name, plan.networkProfile,
+                    "next_strategy", "health_check_failed", now)
+            }
+        }
         val mode = NativeEngine.running(app)?.first
-        val restarted = mode == null || restart(app, mode)
+        val restarted = mode != null && restart(app, mode)
+        var verification: Verification? = null
+        if (restarted) {
+            verification = verifySwitches(app, plan, switched, baseline)
+        } else {
+            withContext(Dispatchers.IO) {
+                DiagnosticJournal.record(app, "verification", network = plan.networkProfile,
+                    outcome = "unavailable", detail = "restart_failed")
+            }
+        }
+
         val text = buildString {
-            append(app.getString(R.string.heal_switched_text, switched.joinToString()))
-            if (exhausted.isNotEmpty()) append('\n').append(app.getString(R.string.heal_exhausted_text, exhausted.joinToString()))
+            append(app.getString(R.string.heal_switched_text, switchedNames.joinToString()))
+            if (exhausted.isNotEmpty()) {
+                append('\n').append(app.getString(R.string.heal_exhausted_text, exhausted.joinToString()))
+            }
+            verification?.let {
+                if (it.kept.isNotEmpty()) {
+                    append('\n').append(app.getString(R.string.heal_verified_text, it.kept.joinToString()))
+                }
+                if (it.rolledBack.isNotEmpty()) {
+                    append('\n').append(app.getString(R.string.heal_rollback_text, it.rolledBack.joinToString()))
+                }
+                if (it.restartNeeded) append('\n').append(app.getString(R.string.heal_restart_needed))
+            }
             if (!restarted) append('\n').append(app.getString(R.string.heal_restart_needed))
         }
-        notify(app, text, retest = exhausted.isNotEmpty(), startMode = if (restarted) null else mode)
+        notify(app, text, retest = exhausted.isNotEmpty(),
+            startMode = if (!restarted || verification?.restartNeeded == true) mode else null)
     }
 
-    /** Runs the full strategy test and applies the per-service plan when it finishes */
+    /** Must be called with [mutex] held; helpers below deliberately do not acquire it again. */
+    private suspend fun verifySwitches(
+        context: Context,
+        plan: ServicePlan,
+        switched: List<String>,
+        baseline: Map<String, Baseline>,
+    ): Verification {
+        val services = switched.mapNotNull { id -> plan.services.firstOrNull { it.id == id } }
+        if (services.isEmpty()) return Verification(emptyList(), emptyList(), restartNeeded = false)
+        return try {
+            delay(750)
+            val config = withContext(Dispatchers.IO) { NativeEngine.configuration(context) }
+            val results = withContext(Dispatchers.IO) {
+                ServiceHealthChecker(config.host, config.port).check(services)
+            }
+            val byId = results.associateBy { it.serviceId }
+            val kept = mutableListOf<String>()
+            val rolledBack = mutableListOf<String>()
+            val now = System.currentTimeMillis()
+            withContext(Dispatchers.IO) {
+                applyHealthResults(context, plan, results, "verification")
+                for (service in services) {
+                    val result = byId[service.id] ?: continue
+                    val old = baseline[service.id] ?: Baseline(0, 0)
+                    val newRatio = if (result.total > 0) result.passed.toDouble() / result.total else 0.0
+                    val worse = newRatio < old.ratio
+                    // A completely failing replacement is not an improvement over a failing original.
+                    if (worse || result.passed == 0) {
+                        if (ServicePlanner.rollback(plan, service.id)) {
+                            service.switchingPaused = true
+                            service.lastSwitchAt = now
+                            service.lastSwitchReason = if (worse) "rollback_worse" else "rollback_failed"
+                            rolledBack += service.name
+                            DiagnosticJournal.record(context, "rollback", service.id, service.name,
+                                plan.networkProfile, "automatic", service.lastSwitchReason, now)
+                        }
+                    } else {
+                        kept += service.name
+                    }
+                }
+                if (rolledBack.isNotEmpty()) savePlan(context, plan) else ServicePlanStore.save(context, plan)
+            }
+            val restartNeeded = rolledBack.isNotEmpty() && NativeEngine.running(context)?.first?.let {
+                !restart(context, it)
+            } == true
+            Verification(kept, rolledBack, restartNeeded)
+        } catch (e: Exception) {
+            Log.e(TAG, "Post-switch verification failed", e)
+            withContext(Dispatchers.IO) {
+                DiagnosticJournal.record(context, "verification", network = plan.networkProfile,
+                    outcome = "unavailable", detail = "probe_failed")
+                ServicePlanStore.save(context, plan)
+            }
+            Verification(emptyList(), emptyList(), restartNeeded = false)
+        }
+    }
+
+    private fun applyHealthResults(
+        context: Context,
+        plan: ServicePlan,
+        results: List<ServiceHealthResult>,
+        type: String,
+        timestamp: Long = System.currentTimeMillis(),
+    ) {
+        for (result in results) {
+            val service = plan.services.firstOrNull { it.id == result.serviceId } ?: continue
+            service.lastCheckAt = timestamp
+            service.lastCheckPassed = result.passed.coerceAtLeast(0)
+            service.lastCheckTotal = result.total.coerceAtLeast(0)
+            val outcome = when {
+                result.total <= 0 -> "unavailable"
+                result.passed > 0 -> "passed"
+                else -> "failed"
+            }
+            DiagnosticJournal.record(context, type, service.id, service.name, plan.networkProfile,
+                outcome, "passed_${result.passed.coerceAtLeast(0)}_of_${result.total.coerceAtLeast(0)}", timestamp)
+        }
+    }
+
+    /** Activates a saved transport profile, or starts a fresh test when that profile is unknown. */
+    suspend fun onNetworkChanged(context: Context, profile: String) = mutex.withLock {
+        val app = context.applicationContext
+        if (profile == NetworkProfiles.UNKNOWN || TestService.isRunning) return@withLock
+        val prefs = app.getPreferences()
+        if (!prefs.getBoolean(PREF_ENABLED, true)) return@withLock
+        val current = loadActivePlan(app) ?: return@withLock
+        if (current.networkProfile == profile || !isActive(app, current)) return@withLock
+        val now = System.currentTimeMillis()
+        val saved = withContext(Dispatchers.IO) { ServicePlanStore.loadProfile(app, profile) }
+        if (saved != null) {
+            saved.networkProfile = profile
+            withContext(Dispatchers.IO) {
+                savePlan(app, saved)
+                DiagnosticJournal.record(app, "network", network = profile,
+                    outcome = "profile_applied", timestamp = now)
+            }
+            val mode = NativeEngine.running(app)?.first
+            val restarted = mode == null || restart(app, mode)
+            if (!restarted) {
+                notify(app, app.getString(R.string.heal_network_applied, profile), retest = false, startMode = mode)
+            }
+            return@withLock
+        }
+
+        val last = profileRetest
+        if (last?.first == profile && now - last.second < PROFILE_RETEST_WINDOW) return@withLock
+        profileRetest = profile to now
+        withContext(Dispatchers.IO) {
+            DiagnosticJournal.record(app, "network", network = profile,
+                outcome = "profile_missing", detail = "retest_requested", timestamp = now)
+        }
+        if (NativeEngine.running(app) != null) startRetest(app)
+    }
+
+    /** Runs the full strategy test and applies the per-service plan when it finishes. */
     fun startRetest(context: Context) {
         val app = context.applicationContext
         if (TestService.isRunning) return
@@ -129,32 +421,36 @@ object SelfHealing {
         TestService.start(app, autoApply = true)
     }
 
-    /** Called by TestService after a test started with autoApply has completed */
+    /** Called by TestService after a test started with autoApply has completed. */
     fun onRetestFinished(context: Context, results: List<StrategyResult>) {
         val app = context.applicationContext
         val mode = retestMode ?: app.getPreferences().mode()
         retestMode = null
         scope.launch {
-            val plan = withContext(Dispatchers.IO) { buildPlan(app, results) }
-            if (plan == null) {
-                notify(app, app.getString(R.string.heal_retest_failed), retest = true)
-                return@launch
+            mutex.withLock {
+                val plan = withContext(Dispatchers.IO) { buildPlan(app, results) }
+                if (plan == null) {
+                    notify(app, app.getString(R.string.heal_retest_failed), retest = true)
+                    return@withLock
+                }
+                withContext(Dispatchers.IO) {
+                    savePlan(app, plan)
+                    HistoryUtils(app).addCommand(plan.command)
+                    DiagnosticJournal.record(app, "retest", network = plan.networkProfile,
+                        outcome = "plan_applied")
+                }
+                val started = canStartInBackground(app, mode) && try {
+                    ServiceManager.waitStart(app, mode)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to start service after retest", e)
+                    false
+                }
+                val text = buildString {
+                    append(app.getString(R.string.heal_retest_done))
+                    if (!started) append('\n').append(app.getString(R.string.heal_restart_needed))
+                }
+                notify(app, text, retest = false, startMode = if (started) null else mode)
             }
-            withContext(Dispatchers.IO) {
-                savePlan(app, plan)
-                HistoryUtils(app).addCommand(plan.command)
-            }
-            val started = canStartInBackground(app, mode) && try {
-                ServiceManager.waitStart(app, mode)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to start service after retest", e)
-                false
-            }
-            val text = buildString {
-                append(app.getString(R.string.heal_retest_done))
-                if (!started) append('\n').append(app.getString(R.string.heal_restart_needed))
-            }
-            notify(app, text, retest = false, startMode = if (started) null else mode)
         }
     }
 
@@ -169,10 +465,7 @@ object SelfHealing {
         }
     }
 
-    /**
-     * Android 12+ forbids starting foreground services from the background.
-     * VPN apps and apps without battery optimization are exempt.
-     */
+    /** Android 12+ forbids starting foreground services from the background, with limited exemptions. */
     private fun canStartInBackground(context: Context, mode: Mode): Boolean = when {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> true
         mode == Mode.VPN -> VpnService.prepare(context) == null
