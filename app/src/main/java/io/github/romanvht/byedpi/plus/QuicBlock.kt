@@ -2,6 +2,7 @@ package io.github.romanvht.byedpi.plus
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.romanvht.byedpi.data.QuicServiceConfig
 import io.github.romanvht.byedpi.utility.DomainListUtils
 import io.github.romanvht.byedpi.utility.getStringNotNull
 
@@ -22,6 +23,20 @@ object QuicBlock {
             .mapNotNull { StrategyComposer.registrableDomain(it) }
             .distinct()
     }
+
+    /** Keeps service identity for aggregate native counters instead of flattening all domains. */
+    fun services(context: Context, prefs: SharedPreferences): List<QuicServiceConfig> {
+        if (prefs.getStringNotNull(PREF_MODE, MODE_OFF) != MODE_LISTS) return emptyList()
+        val selected = prefs.getStringSet(PREF_LISTS, emptySet()).orEmpty()
+        if (selected.isEmpty()) return emptyList()
+        return DomainListUtils.getLists(context).filter { it.id in selected }.mapNotNull { list ->
+            val domains = list.domains.mapNotNull { StrategyComposer.registrableDomain(it) }.distinct()
+            if (domains.isEmpty()) null else QuicServiceConfig(list.id, list.name, domains)
+        }.take(64)
+    }
+
+    fun enabled(args: List<String>): Boolean =
+        StrategyComposer.parse(StrategyComposer.render(args)).globals.any { it.key == 'k' }
 
     fun args(context: Context, prefs: SharedPreferences): List<String> =
         when (prefs.getStringNotNull(PREF_MODE, MODE_OFF)) {
