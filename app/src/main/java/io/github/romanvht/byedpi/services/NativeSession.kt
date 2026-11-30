@@ -13,7 +13,10 @@ import android.util.Log
 import io.github.romanvht.byedpi.core.ByeDpiProxy
 import io.github.romanvht.byedpi.core.TProxyService
 import io.github.romanvht.byedpi.data.Configuration
+import io.github.romanvht.byedpi.data.QuicServiceConfig
 import io.github.romanvht.byedpi.plus.HealthMonitor
+import io.github.romanvht.byedpi.plus.NetworkProfileMonitor
+import io.github.romanvht.byedpi.plus.QuicStatsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +64,8 @@ internal class NativeSession(
     private var tunFd: ParcelFileDescriptor? = null
     private var startJob: Job? = null
     private var healthMonitor: HealthMonitor? = null
+    private var networkProfileMonitor: NetworkProfileMonitor? = null
+    private var quicStatsJob: Job? = null
 
     val binder: IBinder get() = messenger.binder
 
@@ -96,6 +101,8 @@ internal class NativeSession(
         }
         state = EngineProtocol.STATE_STOPPING
         healthMonitor?.stop()
+        networkProfileMonitor?.stop()
+        quicStatsJob?.cancel()
         reply(EngineProtocol.STOPPING)
         handler.postDelayed({ terminate() }, STOP_TIMEOUT)
         startJob?.cancel()
@@ -179,14 +186,26 @@ internal class NativeSession(
             fail("Invalid engine configuration")
             return
         }
+        val quicIds = data.getStringArray(EngineProtocol.QUIC_STATS_IDS).orEmpty()
+        val quicNames = data.getStringArray(EngineProtocol.QUIC_STATS_NAMES).orEmpty()
+        val quicGroups = data.getStringArray(EngineProtocol.QUIC_STATS_GROUPS).orEmpty()
+        val quicServices = if (quicIds.size == quicNames.size && quicIds.size == quicGroups.size) {
+            quicIds.indices.take(64).map { index ->
+                QuicServiceConfig(quicIds[index], quicNames[index], quicGroups[index].split(' ').filter { it.isNotBlank() })
+            }
+        } else {
+            emptyList()
+        }
         configuration = Configuration(
-            args.toList(),
-            host,
-            port,
-            data.getString(EngineProtocol.DNS).orEmpty(),
-            data.getBoolean(EngineProtocol.IPV6),
-            data.getString(EngineProtocol.APP_LIST_TYPE) ?: "disable",
-            data.getStringArray(EngineProtocol.APPS)?.toList().orEmpty(),
+            args = args.toList(),
+            host = host,
+            port = port,
+            dns = data.getString(EngineProtocol.DNS).orEmpty(),
+            ipv6 = data.getBoolean(EngineProtocol.IPV6),
+            appListType = data.getString(EngineProtocol.APP_LIST_TYPE) ?: "disable",
+            apps = data.getStringArray(EngineProtocol.APPS)?.toList().orEmpty(),
+            quicStatsEnabled = data.getBoolean(EngineProtocol.QUIC_STATS_ENABLED),
+            quicStatsServices = quicServices,
         )
         state = EngineProtocol.STATE_STARTING
         reply(EngineProtocol.CONFIGURED)
@@ -204,7 +223,16 @@ internal class NativeSession(
         nativeStarted = true
         startJob = scope.launch {
             try {
-                val engine = withContext(Dispatchers.IO) { ByeDpiProxy() }
+                val engine = withContext(Dispatchers.IO) {
+                    QuicStatsStore.clear(service)
+                    ByeDpiProxy().also {
+                        if (config.quicStatsEnabled) {
+                            check(it.configureQuicStats(config.quicStatsServices.map { service ->
+                                service.domains.joinToString(" ")
+                            })) { "Invalid QUIC statistics configuration" }
+                        }
+                    }
+                }
                 proxy = engine
                 proxyThread = runNative("ByeDPI") { engine.startProxy(config.args.toTypedArray()) }
                 withTimeout(START_TIMEOUT) { awaitProxy(config.host, config.port) }
@@ -227,7 +255,11 @@ internal class NativeSession(
                 if (state != EngineProtocol.STATE_STOPPING) {
                     state = EngineProtocol.STATE_RUNNING
                     reply(EngineProtocol.STARTED)
-                    if (foregroundStarted) startHealthMonitor(config)
+                    if (foregroundStarted) {
+                        startHealthMonitor(config)
+                        startNetworkProfileMonitor()
+                        if (config.quicStatsEnabled) startQuicStats(engine, config)
+                    }
                 }
             } catch (e: CancellationException) {
                 if (state != EngineProtocol.STATE_STOPPING) fail("Engine startup timed out")
@@ -244,6 +276,41 @@ internal class NativeSession(
             healthMonitor = HealthMonitor(service, config.host, config.port).also { it.start(scope) }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to start health monitor", e)
+        }
+    }
+
+    private fun startQuicStats(engine: ByeDpiProxy, config: Configuration) {
+        quicStatsJob?.cancel()
+        quicStatsJob = scope.launch(Dispatchers.IO) {
+            while (true) {
+                val values = engine.getQuicStats(config.quicStatsServices.size)
+                val expected = 2 + config.quicStatsServices.size * 2
+                if (values.size == expected) {
+                    val snapshot = QuicStatsStore.Snapshot(
+                        updatedAt = System.currentTimeMillis(),
+                        blockedTotal = values[0].coerceAtLeast(0),
+                        tcpFallbackTotal = values[1].coerceAtLeast(0),
+                        services = config.quicStatsServices.mapIndexed { index, service ->
+                            QuicStatsStore.Service(
+                                id = service.id,
+                                name = service.name,
+                                blocked = values[2 + index].coerceAtLeast(0),
+                                tcpFallback = values[2 + config.quicStatsServices.size + index].coerceAtLeast(0),
+                            )
+                        },
+                    )
+                    QuicStatsStore.save(service, snapshot)
+                }
+                delay(5_000)
+            }
+        }
+    }
+
+    private fun startNetworkProfileMonitor() {
+        try {
+            networkProfileMonitor = NetworkProfileMonitor(service).also { it.start() }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to start network profile monitor", e)
         }
     }
 
