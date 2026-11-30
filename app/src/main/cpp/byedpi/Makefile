@@ -2,9 +2,13 @@ TARGET = ciadpi
 
 CPPFLAGS = -D_DEFAULT_SOURCE
 CFLAGS += -I. -std=c99 -O2 -Wall -Wno-unused -Wextra -Wno-unused-parameter -pedantic
+ifneq ($(OS),Windows_NT)
+CFLAGS += -pthread
+LDFLAGS += -pthread
+endif
 WIN_LDFLAGS = -lws2_32 -lmswsock
 
-HEADERS = conev.h desync.h error.h extend.h kavl.h mpool.h packets.h params.h proxy.h win_service.h
+HEADERS = conev.h desync.h error.h extend.h kavl.h mpool.h packets.h params.h proxy.h quic.h win_service.h
 SRC = packets.c main.c conev.c proxy.c desync.c mpool.c extend.c quic.c
 WIN_SRC = win_service.c
 
