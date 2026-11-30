@@ -275,6 +275,11 @@ class MainActivity : BaseActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
+            R.id.action_plus_status -> {
+                startActivity(Intent(this, PlusStatusActivity::class.java))
+                true
+            }
+
             R.id.action_diagnostics -> {
                 showDiagnostics()
                 true
