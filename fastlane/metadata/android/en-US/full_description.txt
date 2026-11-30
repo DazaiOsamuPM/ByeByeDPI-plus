@@ -1,12 +1,23 @@
-<p><i>ByeByeDPI</i> launches a local SOCKS5 proxy <a href='https://github.com/hufrea/byedpi' target='_blank' rel='nofollow noopener'>ByeDPI</a> to bypass DPI and redirects all traffic through it.</p>
-<p>For stable operation, configuration adjustments may be required. You can read more about various settings in the <a href='https://github.com/hufrea/byedpi/blob/main/README.md' target='_blank' rel='nofollow noopener'>ByeDPI documentation</a>.</p>
-<p>The application uses VPN mode on Android to redirect traffic but does not transmit anything to a remote server. It does not encrypt traffic or hide your IP address.</p>
+<p><i>ByeByeDPI+</i> is an independent ByeByeDPI fork that runs the local <a href='https://github.com/hufrea/byedpi' target='_blank' rel='nofollow noopener'>ByeDPI</a> engine to bypass DPI and adds per-service automation and diagnostics.</p>
+<p>Android VPN mode is used only to redirect traffic through the local engine. This is not a remote VPN service: traffic is not encrypted and your IP address is not hidden. Configuration may need to be adjusted for your provider and network; see the <a href='https://github.com/hufrea/byedpi/blob/main/README.md' target='_blank' rel='nofollow noopener'>ByeDPI documentation</a>.</p>
 <p>
-<b>Features</b><br>
-* Support for app filtering in VPN mode (split tunneling via whitelist/blacklist)<br>
-* Auto-launch of VPN/Proxy on device startup<br>
-* Saving command-line parameter lists with switching capability<br>
-* Improved compatibility with Android TV/BOX<br>
-* Import/export of settings<br>
-* Ability to test application performance using a set of pre-configured commands (Beta)<br>
+<b>Plus features</b><br>
+* Per-service strategies: rank and apply the best tested command independently for each enabled domain list, with a common fallback for other sites<br>
+* Self-healing: periodic health checks, automatic switching after repeated failures and immediate post-switch verification with rollback when the replacement is worse<br>
+* Separate plans for Wi-Fi, mobile and other network transports, with automatic profile review after a network change<br>
+* Plus status: current command, last check, switch reason, remaining candidates and manual check/rollback/reset actions<br>
+* Local diagnostics journal with a sanitized export that omits device model, IP addresses, SSID, selected apps, strategy commands and canary URLs<br>
+* QUIC blocking for selected domain lists or all UDP/443 traffic to allow applications to retry over TCP<br>
+* Aggregate QUIC statistics with per-service blocked datagrams and TCP fallbacks confirmed by actual TCP/443 connections<br>
 </p>
+<p>
+<b>Original features</b><br>
+* Local VPN and Proxy modes<br>
+* App filtering in VPN mode (whitelist/blacklist split tunneling)<br>
+* Automatic VPN/Proxy launch on device startup<br>
+* Saved command-line parameter lists<br>
+* Settings import/export<br>
+* Android TV/BOX compatibility<br>
+* Strategy testing with preconfigured commands<br>
+</p>
+<p>Strategies are network-specific. Private DNS (DoT) and DNS over HTTPS prevent domain learning from plain DNS responses, although SNI-based QUIC detection remains available.</p>
