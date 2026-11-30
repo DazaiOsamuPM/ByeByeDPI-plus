@@ -1,7 +1,6 @@
 name: Feature request / Предложить новую функциональность
 description: Suggest an idea for this project / Предложить идею для проекта
 labels: [ enhancement ]
-assignees: romanvht
 body:
   - type: textarea
     id: problem
@@ -21,7 +20,7 @@ body:
     id: alternatives
     attributes:
       label: Describe alternatives you've considered / Опишите альтернативные варианты, которые вы рассматривали
-      description: A clear and concise description of any alternative solutions or features you've considered / Четкое и краткое описание любых альтернативных решений или функций, которые вы рассматривали
+      description: A clear and concise description of any alternative solutions or features you've considered / Кратко опишите альтернативные решения или функции, которые вы рассматривали
     validations:
       required: true
   - type: checkboxes
