@@ -12,6 +12,9 @@ import io.github.romanvht.byedpi.BuildConfig
 import io.github.romanvht.byedpi.activities.TestActivity
 import io.github.romanvht.byedpi.data.Mode
 import io.github.romanvht.byedpi.data.PrivateDnsState
+import io.github.romanvht.byedpi.plus.QuicBlock
+import io.github.romanvht.byedpi.plus.ServicePlanStore
+import io.github.romanvht.byedpi.plus.ServicePlanText
 import io.github.romanvht.byedpi.utility.*
 import androidx.core.net.toUri
 
@@ -87,7 +90,9 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
             }
 
         findPreferenceNotNull<Preference>("version").summary = BuildConfig.VERSION_NAME
-        findPreferenceNotNull<Preference>("byedpi_version").summary = "0.17.3 (ba53229)"
+        findPreferenceNotNull<Preference>("byedpi_version").summary = "0.17.3 (ba53229) + QUIC block"
+
+        setupPlusPreferences()
 
         updatePreferences()
     }
@@ -103,7 +108,68 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         sharedPreferences?.unregisterOnSharedPreferenceChangeListener(preferenceListener)
     }
 
+    private fun setupPlusPreferences() {
+        val lists = DomainListUtils.getLists(requireContext())
+        findPreferenceNotNull<MultiSelectListPreference>(QuicBlock.PREF_LISTS).apply {
+            entries = lists.map { it.name as CharSequence }.toTypedArray()
+            entryValues = lists.map { it.id as CharSequence }.toTypedArray()
+        }
+
+        findPreferenceNotNull<Preference>("service_plan")
+            .setOnPreferenceClickListener {
+                showServicePlanDialog()
+                true
+            }
+    }
+
+    private fun showServicePlanDialog() {
+        val context = requireContext()
+        val plan = ServicePlanStore.load(context)
+        val openTest = { startActivity(Intent(context, TestActivity::class.java)) }
+        if (plan == null) {
+            AlertDialog.Builder(context)
+                .setTitle(R.string.service_plan_title)
+                .setMessage(R.string.service_plan_help)
+                .setPositiveButton(R.string.title_test) { _, _ -> openTest() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(context)
+            .setTitle(R.string.service_plan_title)
+            .setMessage(ServicePlanText.describe(context, plan))
+            .setPositiveButton(R.string.title_test) { _, _ -> openTest() }
+            .setNeutralButton(R.string.service_plan_reset) { _, _ ->
+                ServicePlanStore.clear(context)
+                updatePreferences()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun updatePlusPreferences() {
+        val context = requireContext()
+        val prefs = context.getPreferences()
+
+        val plan = ServicePlanStore.load(context)
+        findPreferenceNotNull<Preference>("service_plan").summary = when {
+            plan == null -> getString(R.string.service_plan_empty)
+            prefs.getCmdArgs().trim() != plan.command.trim() || !prefs.getCmdEnable() ->
+                getString(R.string.service_plan_inactive)
+            else -> getString(R.string.service_plan_active, plan.services.count { it.currentCommand != null })
+        }
+
+        val quicMode = findPreferenceNotNull<ListPreference>(QuicBlock.PREF_MODE).value ?: QuicBlock.MODE_OFF
+        val quicLists = findPreferenceNotNull<MultiSelectListPreference>(QuicBlock.PREF_LISTS)
+        quicLists.isVisible = quicMode == QuicBlock.MODE_LISTS
+        val names = DomainListUtils.getLists(context)
+            .filter { it.id in quicLists.values }
+            .map { it.name }
+        quicLists.summary = if (names.isEmpty()) getString(R.string.quic_block_lists_none) else names.joinToString()
+    }
+
     private fun updatePreferences() {
+        updatePlusPreferences()
         val cmdEnable = findPreferenceNotNull<SwitchPreference>("byedpi_enable_cmd_settings").isChecked
         val mode = findPreferenceNotNull<ListPreference>("byedpi_mode").value.let { Mode.fromString(it) }
         val dns = findPreferenceNotNull<Preference>("dns_ip_picker")

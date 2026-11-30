@@ -13,6 +13,7 @@ import android.util.Log
 import io.github.romanvht.byedpi.core.ByeDpiProxy
 import io.github.romanvht.byedpi.core.TProxyService
 import io.github.romanvht.byedpi.data.Configuration
+import io.github.romanvht.byedpi.plus.HealthMonitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ internal class NativeSession(
     private var tunnelThread: Thread? = null
     private var tunFd: ParcelFileDescriptor? = null
     private var startJob: Job? = null
+    private var healthMonitor: HealthMonitor? = null
 
     val binder: IBinder get() = messenger.binder
 
@@ -93,6 +95,7 @@ internal class NativeSession(
             return
         }
         state = EngineProtocol.STATE_STOPPING
+        healthMonitor?.stop()
         reply(EngineProtocol.STOPPING)
         handler.postDelayed({ terminate() }, STOP_TIMEOUT)
         startJob?.cancel()
@@ -224,6 +227,7 @@ internal class NativeSession(
                 if (state != EngineProtocol.STATE_STOPPING) {
                     state = EngineProtocol.STATE_RUNNING
                     reply(EngineProtocol.STARTED)
+                    if (foregroundStarted) startHealthMonitor(config)
                 }
             } catch (e: CancellationException) {
                 if (state != EngineProtocol.STATE_STOPPING) fail("Engine startup timed out")
@@ -232,6 +236,14 @@ internal class NativeSession(
                 Log.e(TAG, "Failed to start engine", e)
                 fail(e.message ?: "Failed to start engine")
             }
+        }
+    }
+
+    private fun startHealthMonitor(config: Configuration) {
+        try {
+            healthMonitor = HealthMonitor(service, config.host, config.port).also { it.start(scope) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to start health monitor", e)
         }
     }
 

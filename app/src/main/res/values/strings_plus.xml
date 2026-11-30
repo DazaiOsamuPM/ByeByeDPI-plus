@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <!-- ByeByeDPI+ : per-service strategies -->
+    <string name="plan_menu">По сервисам</string>
+    <string name="plan_title">Стратегии по сервисам</string>
+    <string name="plan_no_results">Нет результатов. Сначала запустите тест стратегий с включёнными списками доменов.</string>
+    <string name="plan_apply">Применить</string>
+    <string name="plan_copy">Копировать</string>
+    <string name="plan_service_none">рабочая стратегия не найдена, будет общая</string>
+    <string name="plan_service_fallback">общая стратегия (%1$d%%)</string>
+    <string name="plan_service_score">%1$d%% (вариант %2$d из %3$d)</string>
+    <string name="plan_fallback">Для остальных сайтов (%1$d%%):</string>
+    <string name="plan_no_fallback">Для остальных сайтов стратегия не найдена — они пойдут без обхода.</string>
+    <string name="plan_command">Итоговая команда (групп: %1$d):</string>
+
+    <string name="plus_category">ByeByeDPI+</string>
+    <string name="service_plan_title">Стратегии по сервисам</string>
+    <string name="service_plan_empty">Не настроено. Запустите тест и выберите «По сервисам»</string>
+    <string name="service_plan_inactive">Сохранено, но сейчас используется другая команда</string>
+    <string name="service_plan_active">Активно, сервисов: %1$d</string>
+    <string name="service_plan_help">Откройте «Подбор стратегий», включите нужные списки доменов, запустите тест и нажмите «По сервисам» в меню. Для каждого сервиса будет выбрана своя лучшая стратегия, а для остальных сайтов — общая.</string>
+    <string name="service_plan_reset">Сбросить</string>
+
+    <string name="self_heal_title">Самовосстановление</string>
+    <string name="self_heal_summary">Периодически проверять сервисы и переключать стратегию, если сервис перестал открываться</string>
+    <string name="self_heal_interval_title">Интервал проверки</string>
+    <string name="self_heal_auto_retest_title">Автоподбор при исчерпании</string>
+    <string name="self_heal_auto_retest_summary">Если запасные стратегии закончились, запустить полный подбор автоматически (на время теста соединение прервётся)</string>
+    <string-array name="self_heal_interval_entries">
+        <item>5 минут</item>
+        <item>15 минут</item>
+        <item>30 минут</item>
+        <item>1 час</item>
+        <item>3 часа</item>
+    </string-array>
+
+    <string name="quic_block_title">Блокировка QUIC</string>
+    <string name="quic_block_lists_title">Списки для блокировки QUIC</string>
+    <string name="quic_block_lists_none">Списки не выбраны</string>
+    <string-array name="quic_block_mode_entries">
+        <item>Выключена</item>
+        <item>Для выбранных списков</item>
+        <item>Весь QUIC (UDP 443)</item>
+    </string-array>
+
+    <string name="heal_channel">Самовосстановление</string>
+    <string name="heal_title">ByeByeDPI+: самовосстановление</string>
+    <string name="heal_switched_text">Переключена стратегия: %1$s</string>
+    <string name="heal_exhausted_text">Запасные стратегии закончились: %1$s. Запустите подбор заново.</string>
+    <string name="heal_limit_text">Сервисы снова не работают (%1$s), но лимит переключений исчерпан. Запустите подбор заново.</string>
+    <string name="heal_restart_needed">Нажмите «Старт», чтобы применить.</string>
+    <string name="heal_action_retest">Подобрать заново</string>
+    <string name="heal_retest_failed">Автоподбор не нашёл рабочих стратегий.</string>
+    <string name="heal_retest_done">Автоподбор завершён, новые стратегии применены.</string>
+</resources>

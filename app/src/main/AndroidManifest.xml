@@ -119,6 +119,10 @@
         </service>
 
         <receiver
+            android:name=".receiver.HealReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".receiver.ServiceActionReceiver"
             android:exported="false" />
 

@@ -1,5 +1,6 @@
 package io.github.romanvht.byedpi.services
 
+import io.github.romanvht.byedpi.plus.QuicBlock
 import android.app.ActivityManager
 import android.app.Application
 import android.app.Service
@@ -53,7 +54,7 @@ internal class NativeEngine(
             val (defaultHost, defaultPort) = preferences.getProxyIpAndPort()
             val (host, port) = args.toList().checkIpAndPortInArgs()
             return Configuration(
-                args.toList(), host ?: defaultHost, (port ?: defaultPort).toInt(),
+                QuicBlock.apply(context, preferences, args.toList()), host ?: defaultHost, (port ?: defaultPort).toInt(),
                 dns = if (PrivateDnsUtils.getState(context) is PrivateDnsState.Configured) ""
                     else preferences.getStringNotNull("dns_ip", "1.1.1.1"),
                 ipv6 = preferences.getBoolean("ipv6_enable", false),

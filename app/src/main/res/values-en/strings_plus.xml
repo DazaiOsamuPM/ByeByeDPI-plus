@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plan_menu">Per service</string>
+    <string name="plan_title">Per-service strategies</string>
+    <string name="plan_no_results">No results. Run the strategy test with domain lists enabled first.</string>
+    <string name="plan_apply">Apply</string>
+    <string name="plan_copy">Copy</string>
+    <string name="plan_service_none">no working strategy, the common one is used</string>
+    <string name="plan_service_fallback">common strategy (%1$d%%)</string>
+    <string name="plan_service_score">%1$d%% (option %2$d of %3$d)</string>
+    <string name="plan_fallback">Other sites (%1$d%%):</string>
+    <string name="plan_no_fallback">No strategy found for other sites, they will go without bypass.</string>
+    <string name="plan_command">Resulting command (groups: %1$d):</string>
+
+    <string name="plus_category">ByeByeDPI+</string>
+    <string name="service_plan_title">Per-service strategies</string>
+    <string name="service_plan_empty">Not configured. Run the test and choose \"Per service\"</string>
+    <string name="service_plan_inactive">Saved, but another command is in use now</string>
+    <string name="service_plan_active">Active, services: %1$d</string>
+    <string name="service_plan_help">Open the strategy test, enable the domain lists you need, run the test and tap \"Per service\" in the menu. Every service gets its own best strategy, other sites get a common one.</string>
+    <string name="service_plan_reset">Reset</string>
+
+    <string name="self_heal_title">Self-healing</string>
+    <string name="self_heal_summary">Check services periodically and switch the strategy when a service stops working</string>
+    <string name="self_heal_interval_title">Check interval</string>
+    <string name="self_heal_auto_retest_title">Auto re-test when exhausted</string>
+    <string name="self_heal_auto_retest_summary">When spare strategies run out, start the full test automatically (connection is interrupted during the test)</string>
+    <string-array name="self_heal_interval_entries">
+        <item>5 minutes</item>
+        <item>15 minutes</item>
+        <item>30 minutes</item>
+        <item>1 hour</item>
+        <item>3 hours</item>
+    </string-array>
+
+    <string name="quic_block_title">QUIC blocking</string>
+    <string name="quic_block_lists_title">Lists for QUIC blocking</string>
+    <string name="quic_block_lists_none">No lists selected</string>
+    <string-array name="quic_block_mode_entries">
+        <item>Off</item>
+        <item>For selected lists</item>
+        <item>All QUIC (UDP 443)</item>
+    </string-array>
+
+    <string name="heal_channel">Self-healing</string>
+    <string name="heal_title">ByeByeDPI+: self-healing</string>
+    <string name="heal_switched_text">Strategy switched: %1$s</string>
+    <string name="heal_exhausted_text">No spare strategies left: %1$s. Run the test again.</string>
+    <string name="heal_limit_text">Services fail again (%1$s), but the switch limit is reached. Run the test again.</string>
+    <string name="heal_restart_needed">Tap \"Start\" to apply.</string>
+    <string name="heal_action_retest">Re-test</string>
+    <string name="heal_retest_failed">Auto re-test found no working strategies.</string>
+    <string name="heal_retest_done">Auto re-test finished, new strategies applied.</string>
+</resources>

@@ -24,6 +24,11 @@ import io.github.romanvht.byedpi.data.AppStatus
 import io.github.romanvht.byedpi.data.Mode
 import io.github.romanvht.byedpi.data.StrategyResult
 import io.github.romanvht.byedpi.data.TestState
+import io.github.romanvht.byedpi.data.ServicePlan
+import io.github.romanvht.byedpi.plus.SelfHealing
+import io.github.romanvht.byedpi.plus.ServicePlanStore
+import io.github.romanvht.byedpi.plus.ServicePlanText
+import androidx.appcompat.app.AlertDialog
 import io.github.romanvht.byedpi.services.ServiceManager
 import io.github.romanvht.byedpi.services.TestService
 import io.github.romanvht.byedpi.services.appStatus
@@ -116,6 +121,10 @@ class TestActivity : BaseActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
+            R.id.action_compose -> {
+                showServicePlan()
+                true
+            }
             R.id.action_copy_log -> {
                 copyLog()
                 true
@@ -199,6 +208,41 @@ class TestActivity : BaseActivity() {
             withContext(Dispatchers.Main) {
                 Toast.makeText(this@TestActivity, toastText, Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    private fun showServicePlan() {
+        if (isTesting) {
+            Toast.makeText(this, R.string.test_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val completed = strategies.filter { it.isCompleted }.map { it.copy(siteResults = it.siteResults.toMutableList()) }
+        lifecycleScope.launch {
+            val plan = withContext(Dispatchers.IO) { SelfHealing.buildPlan(applicationContext, completed) }
+            if (plan == null) {
+                Toast.makeText(this@TestActivity, R.string.plan_no_results, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            AlertDialog.Builder(this@TestActivity)
+                .setTitle(R.string.plan_title)
+                .setMessage(ServicePlanText.describe(this@TestActivity, plan))
+                .setPositiveButton(R.string.plan_apply) { _, _ -> applyServicePlan(plan) }
+                .setNeutralButton(R.string.plan_copy) { _, _ ->
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("byedpi_command", plan.command))
+                    Toast.makeText(this@TestActivity, R.string.toast_copied, Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    private fun applyServicePlan(plan: ServicePlan) {
+        if (isTesting) return
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { ServicePlanStore.save(applicationContext, plan) }
+            prefs.edit(commit = true) { putBoolean("byedpi_enable_cmd_settings", true) }
+            addToHistory(plan.command)
         }
     }
 

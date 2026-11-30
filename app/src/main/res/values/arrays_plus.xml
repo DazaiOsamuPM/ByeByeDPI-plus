@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="self_heal_interval_values" translatable="false">
+        <item>5</item>
+        <item>15</item>
+        <item>30</item>
+        <item>60</item>
+        <item>180</item>
+    </string-array>
+    <string-array name="quic_block_mode_values" translatable="false">
+        <item>off</item>
+        <item>lists</item>
+        <item>all</item>
+    </string-array>
+</resources>

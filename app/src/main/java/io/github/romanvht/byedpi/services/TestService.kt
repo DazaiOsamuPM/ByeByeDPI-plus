@@ -20,6 +20,7 @@ import com.google.gson.reflect.TypeToken
 import io.github.romanvht.byedpi.R
 import io.github.romanvht.byedpi.activities.TestActivity
 import io.github.romanvht.byedpi.data.*
+import io.github.romanvht.byedpi.plus.SelfHealing
 import io.github.romanvht.byedpi.utility.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,13 +39,14 @@ class TestService : Service() {
         private const val CHANNEL = "Proxy test"
         private const val RESULTS_FILE = "proxy_test_results.json"
         private const val NOTIFICATION_ID = 4
+        const val EXTRA_AUTO_APPLY = "auto_apply"
         private val mutableState = MutableStateFlow(TestState())
         private val resultsLock = Any()
         val state: StateFlow<TestState> = mutableState.asStateFlow()
         val isRunning: Boolean
             get() = state.value.isRunning
 
-        fun start(context: Context) {
+        fun start(context: Context, autoApply: Boolean = false) {
             if (isRunning) return
             ServiceManager.refresh(context)
             val previous = state.value
@@ -57,7 +59,8 @@ class TestService : Service() {
                 wasInterrupted = false,
             )
             try {
-                ContextCompat.startForegroundService(context, Intent(context, TestService::class.java).setAction(START_ACTION))
+                ContextCompat.startForegroundService(context, Intent(context, TestService::class.java)
+                    .setAction(START_ACTION).putExtra(EXTRA_AUTO_APPLY, autoApply))
             } catch (e: Exception) {
                 mutableState.value = previous.copy(failed = true)
                 Log.e(TAG, "Failed to start proxy tests", e)
@@ -111,6 +114,7 @@ class TestService : Service() {
     private var destroyed = false
     private var notifiedStrategy = -1
     private var notifiedCompleted = -1
+    private var autoApply = false
 
     override fun onCreate() {
         super.onCreate()
@@ -123,6 +127,7 @@ class TestService : Service() {
         lastStartId = startId
         when (intent?.action) {
             START_ACTION -> {
+                if (intent?.getBooleanExtra(EXTRA_AUTO_APPLY, false) == true && testJob == null) autoApply = true
                 try {
                     startForeground()
                     if (!isRunning) {
@@ -248,6 +253,12 @@ class TestService : Service() {
                         strategies = snapshot(strategies),
                         failed = failed,
                     ) else previous.copy(failed = failed)
+                    if (autoApply) {
+                        autoApply = false
+                        if (prepared && !failed && strategies.isNotEmpty() && strategies.all { it.isCompleted }) {
+                            SelfHealing.onRetestFinished(applicationContext, snapshot(strategies))
+                        }
+                    }
                 }
             }
         }

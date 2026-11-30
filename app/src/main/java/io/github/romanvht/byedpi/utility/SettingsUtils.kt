@@ -140,7 +140,8 @@ object SettingsUtils {
 
     private fun parseSettings(context: Context, json: String): AppSettings? {
         val settings = Gson().fromJson(json, AppSettings::class.java)
-        if (settings?.app == BuildConfig.APPLICATION_ID) return settings
+        // ByeByeDPI+ also accepts settings exported from the original app
+        if (settings?.app == BuildConfig.APPLICATION_ID || settings?.app == "io.github.romanvht.byedpi") return settings
 
         Toast.makeText(context, R.string.import_failed, Toast.LENGTH_LONG).show()
         return null
