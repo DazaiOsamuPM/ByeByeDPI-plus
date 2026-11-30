@@ -994,6 +994,8 @@ int on_connect(struct poolhd *pool, struct eval *val, int et)
         }
     }
     else {
+        /* A real TCP/443 success shortly after a dropped QUIC datagram confirms fallback. */
+        quic_block_tcp_connected(&val->addr);
         if (mod_etype(pool, val, POLLIN) ||
                 mod_etype(pool, val->pair, POLLIN)) {
             uniperror("mod_etype");
