@@ -9,12 +9,12 @@ import androidx.core.content.edit
 import androidx.preference.*
 import io.github.romanvht.byedpi.R
 import io.github.romanvht.byedpi.BuildConfig
+import io.github.romanvht.byedpi.activities.PlusStatusActivity
 import io.github.romanvht.byedpi.activities.TestActivity
 import io.github.romanvht.byedpi.data.Mode
 import io.github.romanvht.byedpi.data.PrivateDnsState
 import io.github.romanvht.byedpi.plus.QuicBlock
 import io.github.romanvht.byedpi.plus.ServicePlanStore
-import io.github.romanvht.byedpi.plus.ServicePlanText
 import io.github.romanvht.byedpi.utility.*
 import androidx.core.net.toUri
 
@@ -117,34 +117,9 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
 
         findPreferenceNotNull<Preference>("service_plan")
             .setOnPreferenceClickListener {
-                showServicePlanDialog()
+                startActivity(Intent(requireContext(), PlusStatusActivity::class.java))
                 true
             }
-    }
-
-    private fun showServicePlanDialog() {
-        val context = requireContext()
-        val plan = ServicePlanStore.load(context)
-        val openTest = { startActivity(Intent(context, TestActivity::class.java)) }
-        if (plan == null) {
-            AlertDialog.Builder(context)
-                .setTitle(R.string.service_plan_title)
-                .setMessage(R.string.service_plan_help)
-                .setPositiveButton(R.string.title_test) { _, _ -> openTest() }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-            return
-        }
-        AlertDialog.Builder(context)
-            .setTitle(R.string.service_plan_title)
-            .setMessage(ServicePlanText.describe(context, plan))
-            .setPositiveButton(R.string.title_test) { _, _ -> openTest() }
-            .setNeutralButton(R.string.service_plan_reset) { _, _ ->
-                ServicePlanStore.clear(context)
-                updatePreferences()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
     private fun updatePlusPreferences() {
