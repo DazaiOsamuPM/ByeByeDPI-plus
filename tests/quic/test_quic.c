@@ -146,12 +146,12 @@ int main(void) {
     /* DNS learning: www.youtube.com CNAME youtube-ui.l.google.com A 1.2.3.4, AAAA 2a00::1 */
     uint8_t dns[512]; int d = 0;
     uint8_t hdr[12] = {0x12,0x34,0x81,0x80,0,1,0,3,0,0,0,0}; memcpy(dns, hdr, 12); d = 12;
-    const char *qn = "\x03www\x07youtube\x03" "com"; memcpy(dns + d, qn, 16); d += 16; dns[d++] = 0;
+    const char *qn = "\x03www\x07youtube\x03""com"; memcpy(dns + d, qn, 16); d += 16; dns[d++] = 0;
     dns[d++] = 0; dns[d++] = 1; dns[d++] = 0; dns[d++] = 1;
     /* CNAME */
     dns[d++] = 0xc0; dns[d++] = 12; dns[d++] = 0; dns[d++] = 5; dns[d++] = 0; dns[d++] = 1;
     dns[d++] = 0; dns[d++] = 0; dns[d++] = 0; dns[d++] = 60;
-    const char *cn = "\x0ayoutube-ui\x01l\x06google\x03" "com"; int cnl = (int)strlen(cn) + 1;
+    const char *cn = "\x0ayoutube-ui\x01l\x06google\x03""com"; int cnl = (int)strlen(cn) + 1;
     dns[d++] = 0; dns[d++] = cnl; memcpy(dns + d, cn, cnl); int cn_off = d; d += cnl;
     /* A */
     dns[d++] = 0xc0; dns[d++] = cn_off; dns[d++] = 0; dns[d++] = 1; dns[d++] = 0; dns[d++] = 1;
