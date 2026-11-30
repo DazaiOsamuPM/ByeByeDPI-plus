@@ -41,6 +41,9 @@ APK собирается GitHub Actions на каждый коммит (вкла
 релизы публикуются по тегу `v*`. Локально: `git clone --recurse-submodules`, затем `./gradlew assembleRelease`.
 Тесты движка: `sh tests/run_native_tests.sh`. Изменения в byedpi описаны в `app/src/main/cpp/byedpi/PATCHES.md`.
 
+SHA-256 сертификата подписи релизов ByeByeDPI+ (отличается от оригинала, раздел «Хеш подписи» ниже относится к оригиналу):
+`19:62:40:6A:1E:6F:C1:3C:CC:21:31:88:7B:85:D0:2A:88:C1:30:12:EB:72:19:FD:2F:E5:A6:3D:5F:64:0A:2E`
+
 Лицензия — GPLv3, как у ByeByeDPI. Движок byedpi — MIT.
 
 ---
