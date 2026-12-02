@@ -126,14 +126,14 @@
     <string name="test_stop">Dừng kiểm tra</string>
     <string name="test_disclaimer">
         Phần này cho phép bạn kiểm tra ứng dụng bằng các bộ lệnh đã chuẩn bị sẵn.\n
-        Trong quá trình kiểm tra, hệ thống sẽ kiểm tra khả năng truy cập các trang web qua proxy, bạn có thể theo dõi tiến trình theo thờи gian thực.\n
+        Trong quá trình kiểm tra, hệ thống sẽ kiểm tra khả năng truy cập các trang web qua proxy, bạn có thể theo dõi tiến trình theo th&#7901;i gian thực.\n
         \n
         Lưu ý: Chức năng kiểm tra đang trong giai đoạn phát triển, bộ lệnh hiện tại còn hạn chế.\n
         Kết quả kiểm tra có thể giúp đánh giá sơ bộ proxy, nhưng hoàn thành thành công không đảm bảo hoạt động hoàn hảo trong điều kiện thực tế.
     </string>
     <string name="test_crash">
         Ứng dụng có bị crash trong lúc kiểm tra không?\n\n
-        Vào cài đặt kiểm tra và tăng thờи gian chờ giữa các lệnh thêm 2 giây mỗi lần (2, 4, 6..)
+        Vào cài đặt kiểm tra và tăng th&#7901;i gian chờ giữa các lệnh thêm 2 giây mỗi lần (2, 4, 6..)
     </string>
     <string name="test_process">Đang kiểm tra %1$d/%2$d</string>
     <string name="test_proxy_error">Lỗi proxy. Kiểm tra dừng lại</string>
@@ -156,7 +156,7 @@
     <string name="test_delay">Độ trễ giữa các lệnh</string>
     <string name="test_requests">Số lượng yêu cầu tên miền</string>
     <string name="test_requests_limit">Số yêu cầu song song tối đa</string>
-    <string name="test_timeout">Thờи gian chờ phản hồi tên miền</string>
+    <string name="test_timeout">Th&#7901;i gian chờ phản hồi tên miền</string>
     <string name="test_show_details">Hiện chi tiết</string>
     <string name="test_hide_details">Ẩn chi tiết</string>
     <string name="test_expand">Mở rộng</string>
