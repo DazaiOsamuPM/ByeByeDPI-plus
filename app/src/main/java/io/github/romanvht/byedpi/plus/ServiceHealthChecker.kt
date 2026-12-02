@@ -1,6 +1,11 @@
 package io.github.romanvht.byedpi.plus
 
 import io.github.romanvht.byedpi.data.ServiceChoice
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -15,11 +20,12 @@ data class ServiceHealthResult(
     val successful: Boolean get() = passed > 0
 }
 
-/** Blocking SOCKS health probes. Callers must use Dispatchers.IO. */
+/** Blocking SOCKS probes with bounded parallelism. Callers must use Dispatchers.IO. */
 internal class ServiceHealthChecker(host: String, private val port: Int) {
     companion object {
         private const val PROBE_TIMEOUT = 10_000
         private const val PROBE_LIMIT = 64L * 1024
+        private const val MAX_PARALLEL_PROBES = 4
     }
 
     private val host = when (host) {
@@ -28,13 +34,19 @@ internal class ServiceHealthChecker(host: String, private val port: Int) {
         else -> host
     }
 
-    fun check(service: ServiceChoice): ServiceHealthResult {
+    private val probeSlots = Semaphore(MAX_PARALLEL_PROBES)
+
+    suspend fun check(service: ServiceChoice): ServiceHealthResult = coroutineScope {
         val canaries = service.canaries.distinct().take(ServicePlanner.MAX_CANARIES)
-        val passed = canaries.count { probe(it) }
-        return ServiceHealthResult(service.id, service.name, passed, canaries.size)
+        val passed = canaries.map { site ->
+            async { probeSlots.withPermit { probe(site) } }
+        }.awaitAll().count { it }
+        ServiceHealthResult(service.id, service.name, passed, canaries.size)
     }
 
-    fun check(services: List<ServiceChoice>): List<ServiceHealthResult> = services.map { check(it) }
+    suspend fun check(services: List<ServiceChoice>): List<ServiceHealthResult> = coroutineScope {
+        services.map { async { check(it) } }.awaitAll()
+    }
 
     /** Reads up to 64 KiB, which also catches a connection freezing after the first TLS records. */
     private fun probe(site: String): Boolean {
