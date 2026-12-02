@@ -190,11 +190,10 @@
     <string name="main_btn_test">Тест</string>
     <string name="main_btn_list">Тізімдер</string>
     <string name="donate">Садақа беру</string>
-    <string name="donate_message">Егер қолданба сізге пайдалы болса, маған бір кесе кофе сыйлай аласыз ☕️</string>
-    <string name="donate_cloudtips">💳 CloudTips (тек ресейлік карталар)</string>
-    <string name="donate_boosty">🧡 Boosty (РФ және шетелдік карталар)</string>
-    <string name="donate_telegram_bot">🍰 Telegram бот (карталары, әмияндар, крипто)</string>
-    <string name="donate_thanks">Қолдауыңыз бен қатысуыңызға рахмет ❤️</string>
+    <string name="donate_message">Қолдау сілтемелері әлі бапталмаған. Олар келесі нұсқаларда қосылады.</string>
+    <string name="telegram_placeholder">Telegram арнасының сілтемесі әлі бапталмаған. Ол келесі нұсқаларда қосылады.</string>
+    <string name="links_coming_soon">Сілтеме кейінірек қосылады</string>
+    <string name="link_open_failed">Сілтемені ашу мүмкін болмады</string>
     <string name="dns_system">Жүйе</string>
     <string name="dns_google">Google</string>
     <string name="dns_cloudflare">Cloudflare</string>

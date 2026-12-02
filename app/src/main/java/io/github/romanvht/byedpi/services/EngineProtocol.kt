@@ -29,4 +29,8 @@ internal object EngineProtocol {
     const val PID = "pid"
     const val STATE = "state"
     const val ERROR = "error"
+    const val QUIC_STATS_ENABLED = "quic_stats_enabled"
+    const val QUIC_STATS_IDS = "quic_stats_ids"
+    const val QUIC_STATS_NAMES = "quic_stats_names"
+    const val QUIC_STATS_GROUPS = "quic_stats_groups"
 }

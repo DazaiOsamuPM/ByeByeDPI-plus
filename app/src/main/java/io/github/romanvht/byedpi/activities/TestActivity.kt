@@ -26,7 +26,6 @@ import io.github.romanvht.byedpi.data.StrategyResult
 import io.github.romanvht.byedpi.data.TestState
 import io.github.romanvht.byedpi.data.ServicePlan
 import io.github.romanvht.byedpi.plus.SelfHealing
-import io.github.romanvht.byedpi.plus.ServicePlanStore
 import io.github.romanvht.byedpi.plus.ServicePlanText
 import androidx.appcompat.app.AlertDialog
 import io.github.romanvht.byedpi.services.ServiceManager
@@ -240,8 +239,7 @@ class TestActivity : BaseActivity() {
     private fun applyServicePlan(plan: ServicePlan) {
         if (isTesting) return
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { ServicePlanStore.save(applicationContext, plan) }
-            prefs.edit(commit = true) { putBoolean("byedpi_enable_cmd_settings", true) }
+            withContext(Dispatchers.IO) { SelfHealing.savePlan(applicationContext, plan) }
             addToHistory(plan.command)
         }
     }

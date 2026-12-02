@@ -1,6 +1,11 @@
 #include "quic.h"
 
 #include <stdint.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -23,6 +28,8 @@ int parse_hosts(struct mphdr *hdr, char *buffer, size_t size);
 #define QB_FLOW_TTL 30
 #define QB_CH_MAX 4096
 #define QB_REC 5
+#define QB_FALLBACK_TTL 30
+#define QB_FALLBACK_SLOTS 256
 
 #define QB_PENDING 1
 #define QB_ALLOW 2
@@ -35,6 +42,7 @@ struct qb_ip {
     uint8_t len;
     uint8_t addr[16];
     time_t exp;
+    uint64_t services;
 };
 static struct qb_ip *qb_ips = 0;
 
@@ -47,6 +55,34 @@ struct qb_flow {
     uint8_t mask[QB_CH_MAX / 8];
 };
 static struct qb_flow *qb_flows = 0;
+
+struct qb_service {
+    struct mphdr *hosts;
+    char *data;
+    uint64_t blocked;
+    uint64_t tcp_fallback;
+};
+static struct qb_service qb_services[QUIC_STATS_MAX_SERVICES];
+
+struct qb_fallback {
+    uint8_t len;
+    uint8_t addr[16];
+    uint64_t services;
+    time_t exp;
+    uint8_t confirmed;
+};
+static struct qb_fallback qb_fallbacks[QB_FALLBACK_SLOTS];
+static uint64_t qb_blocked_total;
+static uint64_t qb_tcp_fallback_total;
+#ifdef _WIN32
+static SRWLOCK qb_stats_lock = SRWLOCK_INIT;
+#define QB_STATS_LOCK() AcquireSRWLockExclusive(&qb_stats_lock)
+#define QB_STATS_UNLOCK() ReleaseSRWLockExclusive(&qb_stats_lock)
+#else
+static pthread_mutex_t qb_stats_lock = PTHREAD_MUTEX_INITIALIZER;
+#define QB_STATS_LOCK() pthread_mutex_lock(&qb_stats_lock)
+#define QB_STATS_UNLOCK() pthread_mutex_unlock(&qb_stats_lock)
+#endif
 
 
 /* ------------------------------------------------------------------ */
@@ -508,11 +544,10 @@ static size_t flow_prefix(const struct qb_flow *f)
 /* hosts and addresses                                                 */
 /* ------------------------------------------------------------------ */
 
-static bool host_blocked(const char *name, int len)
+static int host_key(const char *name, int len, char buf[256])
 {
-    char buf[256];
     int i;
-    if (!qb_hosts || len <= 0 || len > 253) {
+    if (len <= 0 || len > 253) {
         return 0;
     }
     for (i = 0; i < len; i++) {
@@ -522,8 +557,37 @@ static bool host_blocked(const char *name, int len)
     if (buf[len - 1] == '.') {
         len--;
     }
+    return len;
+}
+
+static bool host_blocked(const char *name, int len)
+{
+    char buf[256];
+    if (!qb_hosts || !(len = host_key(name, len, buf))) {
+        return 0;
+    }
     struct elem *v = mem_get(qb_hosts, buf, len);
     return v && v->len <= len;
+}
+
+static uint64_t host_service_mask(const char *name, int len)
+{
+    char buf[256];
+    uint64_t mask = 0;
+    if (!(len = host_key(name, len, buf))) {
+        return 0;
+    }
+    for (unsigned int i = 0; i < QUIC_STATS_MAX_SERVICES; i++) {
+        const struct mphdr *hosts = qb_services[i].hosts;
+        if (!hosts) {
+            continue;
+        }
+        struct elem *v = mem_get(hosts, buf, len);
+        if (v && v->len <= len) {
+            mask |= (uint64_t )1 << i;
+        }
+    }
+    return mask;
 }
 
 
@@ -560,7 +624,7 @@ static uint32_t ip_hash(const uint8_t *a, int len)
 }
 
 
-static void ip_add(const uint8_t *a, int len, uint32_t ttl)
+static void ip_add(const uint8_t *a, int len, uint32_t ttl, uint64_t services)
 {
     if (!qb_ips || !len) {
         return;
@@ -568,26 +632,32 @@ static void ip_add(const uint8_t *a, int len, uint32_t ttl)
     time_t now = time(0);
     uint32_t h = ip_hash(a, len);
     struct qb_ip *slot = 0;
+    bool same = 0;
     int i;
     for (i = 0; i < QB_IP_PROBE; i++) {
         struct qb_ip *s = &qb_ips[(h + i) % QB_IP_SLOTS];
         if (s->len == len && !memcmp(s->addr, a, len)) {
             slot = s;
+            same = 1;
             break;
         }
         if (!slot || s->exp < slot->exp) {
             slot = s;
         }
     }
+    if (!same) {
+        slot->services = 0;
+    }
     slot->len = (uint8_t )len;
     memcpy(slot->addr, a, len);
+    slot->services |= services;
     if (slot->exp < now + (time_t )ttl) {
         slot->exp = now + ttl;
     }
 }
 
 
-static bool ip_has(const uint8_t *a, int len)
+static struct qb_ip *ip_find(const uint8_t *a, int len)
 {
     if (!qb_ips || !len) {
         return 0;
@@ -598,7 +668,7 @@ static bool ip_has(const uint8_t *a, int len)
     for (i = 0; i < QB_IP_PROBE; i++) {
         struct qb_ip *s = &qb_ips[(h + i) % QB_IP_SLOTS];
         if (s->len == len && !memcmp(s->addr, a, len)) {
-            return s->exp > now;
+            return s->exp > now ? s : 0;
         }
     }
     return 0;
@@ -627,6 +697,53 @@ static struct qb_flow *flow_get(const uint8_t *dcid, uint8_t dl)
     old->state = QB_PENDING;
     old->time = now;
     return old;
+}
+
+
+static void fallback_mark(const union sockaddr_u *dst, uint64_t services)
+{
+    uint8_t ip[16];
+    int len = addr_key(dst, ip);
+    if (!len) {
+        return;
+    }
+    time_t now = time(0);
+    struct qb_fallback *slot = 0;
+    bool same = 0;
+    for (int i = 0; i < QB_FALLBACK_SLOTS; i++) {
+        struct qb_fallback *s = &qb_fallbacks[i];
+        if (s->len == len && !memcmp(s->addr, ip, len) && s->exp >= now) {
+            slot = s;
+            same = 1;
+            break;
+        }
+        if (!slot || s->exp < slot->exp) {
+            slot = s;
+        }
+    }
+    if (!same) {
+        slot->services = 0;
+        slot->confirmed = 0;
+    }
+    slot->len = (uint8_t )len;
+    memcpy(slot->addr, ip, len);
+    if (!slot->confirmed) {
+        slot->services |= services;
+    }
+    slot->exp = now + QB_FALLBACK_TTL;
+}
+
+static void stats_drop(const union sockaddr_u *dst, uint64_t services)
+{
+    QB_STATS_LOCK();
+    qb_blocked_total++;
+    for (unsigned int i = 0; i < QUIC_STATS_MAX_SERVICES; i++) {
+        if (services & ((uint64_t )1 << i)) {
+            qb_services[i].blocked++;
+        }
+    }
+    fallback_mark(dst, services);
+    QB_STATS_UNLOCK();
 }
 
 
@@ -661,6 +778,96 @@ int quic_block_set_hosts(char *data, size_t size)
 }
 
 
+int quic_stats_add_service(unsigned int index, char *data, size_t size)
+{
+    if (index >= QUIC_STATS_MAX_SERVICES || !data || !size) {
+        return -1;
+    }
+    QB_STATS_LOCK();
+    bool occupied = qb_services[index].hosts != 0;
+    QB_STATS_UNLOCK();
+    if (occupied) {
+        return -1;
+    }
+    struct mphdr *hosts = mem_pool(MF_STATIC, CMP_HOST);
+    char *copy = malloc(size + 1);
+    if (!hosts || !copy) {
+        mem_destroy(hosts);
+        free(copy);
+        return -1;
+    }
+    memcpy(copy, data, size);
+    copy[size] = 0;
+    if (parse_hosts(hosts, copy, size)) {
+        mem_destroy(hosts);
+        free(copy);
+        return -1;
+    }
+    QB_STATS_LOCK();
+    qb_services[index].hosts = hosts;
+    qb_services[index].data = copy;
+    QB_STATS_UNLOCK();
+    return 0;
+}
+
+
+void quic_stats_get(struct quic_stats_snapshot *out)
+{
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    QB_STATS_LOCK();
+    out->blocked_total = qb_blocked_total;
+    out->tcp_fallback_total = qb_tcp_fallback_total;
+    for (unsigned int i = 0; i < QUIC_STATS_MAX_SERVICES; i++) {
+        out->blocked[i] = qb_services[i].blocked;
+        out->tcp_fallback[i] = qb_services[i].tcp_fallback;
+    }
+    QB_STATS_UNLOCK();
+}
+
+
+void quic_block_tcp_connected(const union sockaddr_u *dst)
+{
+    if (!dst || ntohs(dst->in.sin_port) != QB_PORT) {
+        return;
+    }
+    uint8_t ip[16];
+    int len = addr_key(dst, ip);
+    if (!len) {
+        return;
+    }
+    time_t now = time(0);
+    QB_STATS_LOCK();
+    for (int i = 0; i < QB_FALLBACK_SLOTS; i++) {
+        struct qb_fallback *s = &qb_fallbacks[i];
+        if (s->len != len || memcmp(s->addr, ip, len)) {
+            continue;
+        }
+        if (s->exp < now) {
+            s->len = 0;
+            s->services = 0;
+            s->confirmed = 0;
+            continue;
+        }
+        if (s->confirmed) {
+            break;
+        }
+        qb_tcp_fallback_total++;
+        for (unsigned int j = 0; j < QUIC_STATS_MAX_SERVICES; j++) {
+            if (s->services & ((uint64_t )1 << j)) {
+                qb_services[j].tcp_fallback++;
+            }
+        }
+        /* Keep the confirmed marker until this blocking episode expires. */
+        s->confirmed = 1;
+        break;
+    }
+    QB_STATS_UNLOCK();
+}
+
+
 bool quic_block_enabled(void)
 {
     return qb_all || qb_hosts;
@@ -670,10 +877,11 @@ bool quic_block_enabled(void)
 bool quic_block_outgoing(const union sockaddr_u *dst,
         const char *data, ssize_t n)
 {
-    if (ntohs(dst->in.sin_port) != QB_PORT) {
+    if (!dst || ntohs(dst->in.sin_port) != QB_PORT) {
         return 0;
     }
     if (qb_all) {
+        stats_drop(dst, 0);
         return 1;
     }
     if (!qb_hosts || n <= 0) {
@@ -681,22 +889,25 @@ bool quic_block_outgoing(const union sockaddr_u *dst,
     }
     uint8_t ip[16];
     int iplen = addr_key(dst, ip);
-    
-    if (ip_has(ip, iplen)) {
+    struct qb_ip *known = ip_find(ip, iplen);
+    if (known) {
+        stats_drop(dst, known->services);
         return 1;
     }
     static uint8_t plain[2048];
     const uint8_t *dcid = 0;
     uint8_t dl = 0;
-    
+
     int pl = quic_open_initial((const uint8_t *)data, n,
         plain, sizeof(plain), &dcid, &dl);
     if (pl < 0) {
         return 0;
     }
     struct qb_flow *f = flow_get(dcid, dl);
-    
+
     if (f->state == QB_BLOCK) {
+        known = ip_find(ip, iplen);
+        stats_drop(dst, known ? known->services : 0);
         return 1;
     }
     if (f->state == QB_ALLOW) {
@@ -724,14 +935,16 @@ bool quic_block_outgoing(const union sockaddr_u *dst,
     f->data[2] = 0x01;
     f->data[3] = (uint8_t )(total >> 8);
     f->data[4] = (uint8_t )total;
-    
+
     char *host = 0;
     int hlen = parse_tls((char *)f->data, QB_REC + have, &host);
-    
+
     if (hlen > 0) {
         if (host_blocked(host, hlen)) {
+            uint64_t services = host_service_mask(host, hlen);
             f->state = QB_BLOCK;
-            ip_add(ip, iplen, QB_SNI_IP_TTL);
+            ip_add(ip, iplen, QB_SNI_IP_TTL, services);
+            stats_drop(dst, services);
             LOG(LOG_S, "quic blocked: %.*s\n", hlen, host);
             return 1;
         }
@@ -819,6 +1032,7 @@ void quic_block_incoming(const union sockaddr_u *src,
     if (nlen <= 0 || !host_blocked(name, nlen)) {
         return;
     }
+    uint64_t services = host_service_mask(name, nlen);
     size_t off = 12;
     if (dns_skip_name(p, n, &off) || off + 4 > n) {
         return;
@@ -842,7 +1056,7 @@ void quic_block_incoming(const union sockaddr_u *src,
         if (ttl > QB_IP_TTL_MAX) ttl = QB_IP_TTL_MAX;
         
         if ((type == 1 && rdlen == 4) || (type == 28 && rdlen == 16)) {
-            ip_add(p + off, rdlen, ttl);
+            ip_add(p + off, rdlen, ttl, services);
             added++;
         }
         off += rdlen;

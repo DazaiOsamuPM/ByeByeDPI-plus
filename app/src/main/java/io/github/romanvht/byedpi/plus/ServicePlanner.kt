@@ -106,8 +106,38 @@ object ServicePlanner {
     fun advance(plan: ServicePlan, serviceId: String): Boolean {
         val service = plan.services.firstOrNull { it.id == serviceId } ?: return false
         if (service.current + 1 >= service.candidates.size) return false
+        service.previousCurrent = service.current
         service.current++
         plan.command = StrategyComposer.compose(plan)
         return true
+    }
+
+    /** Restores the candidate used before the last switch. */
+    fun rollback(plan: ServicePlan, serviceId: String): Boolean {
+        val service = plan.services.firstOrNull { it.id == serviceId } ?: return false
+        val target = when {
+            service.previousCurrent in service.candidates.indices && service.previousCurrent != service.current ->
+                service.previousCurrent
+            service.current > 0 -> service.current - 1
+            else -> return false
+        }
+        service.current = target
+        service.previousCurrent = -1
+        plan.command = StrategyComposer.compose(plan)
+        return true
+    }
+
+    /** Returns every service to its best candidate and clears switch-rate history. */
+    fun reset(plan: ServicePlan) {
+        for (service in plan.services) {
+            service.current = 0
+            service.previousCurrent = -1
+            service.lastSwitchAt = 0L
+            service.lastSwitchReason = ""
+            service.switchingPaused = false
+        }
+        plan.fallbackCurrent = 0
+        plan.healHistory.clear()
+        plan.command = StrategyComposer.compose(plan)
     }
 }

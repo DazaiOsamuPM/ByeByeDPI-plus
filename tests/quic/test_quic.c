@@ -19,6 +19,12 @@ static char *readf(const char *f) { static char b[8192]; FILE *fp = fopen(f, "r"
 
 static void reset_state(void) {
     qb_all = 0; qb_hosts = 0;
+    qb_blocked_total = 0; qb_tcp_fallback_total = 0;
+    memset(qb_fallbacks, 0, sizeof(qb_fallbacks));
+    for (int i = 0; i < QUIC_STATS_MAX_SERVICES; i++) {
+        qb_services[i].blocked = 0;
+        qb_services[i].tcp_fallback = 0;
+    }
     if (qb_ips) memset(qb_ips, 0, QB_IP_SLOTS * sizeof(struct qb_ip));
     if (qb_flows) memset(qb_flows, 0, QB_FLOWS * sizeof(struct qb_flow));
 }
@@ -171,6 +177,27 @@ int main(void) {
 
     reset_state(); quic_block_set_all();
     CHECK(quic_block_outgoing(&t5, "x", 1) == 1 && quic_block_outgoing(&g80, "x", 1) == 0, "all mode: every udp/443 dropped, other ports kept");
+
+    set_hosts("example.com");
+    CHECK(quic_stats_add_service(0, "example.com", 11) == 0, "statistics service configured");
+    CHECK(quic_block_outgoing(&g, (char*)buf, n1) == 1, "statistics packet blocked");
+    struct quic_stats_snapshot stats;
+    quic_stats_get(&stats);
+    CHECK(stats.blocked_total == 1 && stats.blocked[0] == 1, "total and per-service drop counters");
+    quic_block_tcp_connected(&g80);
+    quic_stats_get(&stats);
+    CHECK(stats.tcp_fallback_total == 0, "TCP fallback ignores another port");
+    quic_block_tcp_connected(&g);
+    quic_block_tcp_connected(&g);
+    quic_stats_get(&stats);
+    CHECK(stats.tcp_fallback_total == 1 && stats.tcp_fallback[0] == 1, "one confirmed TCP fallback per blocking episode");
+    CHECK(stats.blocked_total == 1 && stats.blocked[0] == 1, "TCP confirmation does not alter drop counters");
+    CHECK(quic_block_outgoing(&g, (char*)buf, n1) == 1, "another drop in the same blocking episode");
+    quic_block_tcp_connected(&g);
+    quic_stats_get(&stats);
+    CHECK(stats.blocked_total == 2 && stats.blocked[0] == 2, "subsequent drop counted");
+    CHECK(stats.tcp_fallback_total == 1 && stats.tcp_fallback[0] == 1, "later TCP connection does not duplicate episode fallback");
+
     printf(fails ? "\n%d FAILED\n" : "\nALL OK\n", fails);
     return fails != 0;
 }

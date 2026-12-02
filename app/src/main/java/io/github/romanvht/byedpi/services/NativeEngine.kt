@@ -53,13 +53,20 @@ internal class NativeEngine(
             }
             val (defaultHost, defaultPort) = preferences.getProxyIpAndPort()
             val (host, port) = args.toList().checkIpAndPortInArgs()
+            val finalArgs = QuicBlock.apply(context, preferences, args.toList())
             return Configuration(
-                QuicBlock.apply(context, preferences, args.toList()), host ?: defaultHost, (port ?: defaultPort).toInt(),
+                finalArgs, host ?: defaultHost, (port ?: defaultPort).toInt(),
                 dns = if (PrivateDnsUtils.getState(context) is PrivateDnsState.Configured) ""
                     else preferences.getStringNotNull("dns_ip", "1.1.1.1"),
                 ipv6 = preferences.getBoolean("ipv6_enable", false),
                 appListType = preferences.getStringNotNull("applist_type", "disable"),
                 apps = preferences.getSelectedApps(),
+                quicStatsEnabled = QuicBlock.enabled(finalArgs),
+                quicStatsServices = try {
+                    QuicBlock.services(context, preferences)
+                } catch (_: Exception) {
+                    emptyList()
+                },
             )
         }
 
@@ -213,6 +220,13 @@ internal class NativeEngine(
                 putBoolean(EngineProtocol.IPV6, configuration.ipv6)
                 putString(EngineProtocol.APP_LIST_TYPE, configuration.appListType)
                 putStringArray(EngineProtocol.APPS, configuration.apps.toTypedArray())
+                putBoolean(EngineProtocol.QUIC_STATS_ENABLED, configuration.quicStatsEnabled)
+                putStringArray(EngineProtocol.QUIC_STATS_IDS,
+                    configuration.quicStatsServices.map { it.id }.toTypedArray())
+                putStringArray(EngineProtocol.QUIC_STATS_NAMES,
+                    configuration.quicStatsServices.map { it.name }.toTypedArray())
+                putStringArray(EngineProtocol.QUIC_STATS_GROUPS,
+                    configuration.quicStatsServices.map { it.domains.joinToString(" ") }.toTypedArray())
             })
         }
         awaitStarted()

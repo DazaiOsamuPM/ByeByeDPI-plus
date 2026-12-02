@@ -121,6 +121,17 @@ class StrategyComposerTest {
         check("advance ok", ServicePlanner.advance(plan, "discord"))
         check("advance removes block", shellSplit(plan.command).none { it.contains("discord") }, plan.command)
         check("advance exhausted", !ServicePlanner.advance(plan, "discord"))
+        check("rollback remembers previous", byId["discord"]!!.previousCurrent == 0)
+        check("rollback ok", ServicePlanner.rollback(plan, "discord"))
+        check("rollback restored best", byId["discord"]!!.currentCommand == B)
+        check("rollback consumes history", byId["discord"]!!.previousCurrent == -1)
+        byId["discord"]!!.switchingPaused = true
+        plan.healHistory += 123L
+        ServicePlanner.reset(plan)
+        check("reset restores best", plan.services.all { it.current == 0 })
+        check("reset resumes switching", plan.services.none { it.switchingPaused })
+        check("reset clears switch limits", plan.healHistory.isEmpty())
+        check("reset recomposes command", StrategyComposer.compose(plan) == plan.command)
         // gson-like copy stability is tested on device; empty input
         check("empty results", ServicePlanner.build(services, emptyList()) == null)
         // A command with "dup" service: A is same as youtube -> merged into same block

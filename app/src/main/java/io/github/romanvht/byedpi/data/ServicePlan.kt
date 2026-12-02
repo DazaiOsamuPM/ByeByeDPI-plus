@@ -12,6 +12,13 @@ data class ServiceChoice(
     val candidates: List<String> = emptyList(),
     val scores: List<Int> = emptyList(),
     var current: Int = 0,
+    var previousCurrent: Int = -1,
+    var lastCheckAt: Long = 0L,
+    var lastCheckPassed: Int = 0,
+    var lastCheckTotal: Int = 0,
+    var lastSwitchAt: Long = 0L,
+    var lastSwitchReason: String = "",
+    var switchingPaused: Boolean = false,
 ) {
     val currentCommand: String?
         get() = candidates.getOrNull(current)
@@ -32,6 +39,7 @@ data class ServicePlan(
     var command: String = "",
     val createdAt: Long = 0L,
     val healHistory: MutableList<Long> = mutableListOf(),
+    var networkProfile: String = "unknown",
 ) {
     val fallbackCommand: String?
         get() = fallbackCandidates.getOrNull(fallbackCurrent)
