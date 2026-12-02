@@ -46,8 +46,8 @@ class TestService : Service() {
         val isRunning: Boolean
             get() = state.value.isRunning
 
-        fun start(context: Context, autoApply: Boolean = false) {
-            if (isRunning) return
+        fun start(context: Context, autoApply: Boolean = false): Boolean {
+            if (isRunning) return true
             ServiceManager.refresh(context)
             val previous = state.value
             mutableState.value = previous.copy(
@@ -58,12 +58,14 @@ class TestService : Service() {
                 failed = false,
                 wasInterrupted = false,
             )
-            try {
+            return try {
                 ContextCompat.startForegroundService(context, Intent(context, TestService::class.java)
                     .setAction(START_ACTION).putExtra(EXTRA_AUTO_APPLY, autoApply))
+                true
             } catch (e: Exception) {
                 mutableState.value = previous.copy(failed = true)
                 Log.e(TAG, "Failed to start proxy tests", e)
+                false
             }
         }
 
@@ -257,6 +259,8 @@ class TestService : Service() {
                         autoApply = false
                         if (prepared && !failed && strategies.isNotEmpty() && strategies.all { it.isCompleted }) {
                             SelfHealing.onRetestFinished(applicationContext, snapshot(strategies))
+                        } else {
+                            SelfHealing.onRetestInterrupted(applicationContext)
                         }
                     }
                 }
