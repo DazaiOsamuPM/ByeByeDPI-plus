@@ -283,23 +283,29 @@ internal class NativeSession(
         quicStatsJob?.cancel()
         quicStatsJob = scope.launch(Dispatchers.IO) {
             while (true) {
-                val values = engine.getQuicStats(config.quicStatsServices.size)
-                val expected = 2 + config.quicStatsServices.size * 2
-                if (values.size == expected) {
-                    val snapshot = QuicStatsStore.Snapshot(
-                        updatedAt = System.currentTimeMillis(),
-                        blockedTotal = values[0].coerceAtLeast(0),
-                        tcpFallbackTotal = values[1].coerceAtLeast(0),
-                        services = config.quicStatsServices.mapIndexed { index, service ->
-                            QuicStatsStore.Service(
-                                id = service.id,
-                                name = service.name,
-                                blocked = values[2 + index].coerceAtLeast(0),
-                                tcpFallback = values[2 + config.quicStatsServices.size + index].coerceAtLeast(0),
-                            )
-                        },
-                    )
-                    QuicStatsStore.save(service, snapshot)
+                try {
+                    val values = engine.getQuicStats(config.quicStatsServices.size)
+                    val expected = 2 + config.quicStatsServices.size * 2
+                    if (values.size == expected) {
+                        val snapshot = QuicStatsStore.Snapshot(
+                            updatedAt = System.currentTimeMillis(),
+                            blockedTotal = values[0].coerceAtLeast(0),
+                            tcpFallbackTotal = values[1].coerceAtLeast(0),
+                            services = config.quicStatsServices.mapIndexed { index, service ->
+                                QuicStatsStore.Service(
+                                    id = service.id,
+                                    name = service.name,
+                                    blocked = values[2 + index].coerceAtLeast(0),
+                                    tcpFallback = values[2 + config.quicStatsServices.size + index].coerceAtLeast(0),
+                                )
+                            },
+                        )
+                        QuicStatsStore.save(service, snapshot)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not update QUIC statistics; retrying", e)
                 }
                 delay(5_000)
             }

@@ -87,7 +87,11 @@ internal class HealthMonitor(context: Context, host: String, port: Int) {
             val failing = failures.filterValues { it >= FAILURES_REQUIRED }.keys.toList()
             if (failing.isNotEmpty() && networkValidated()) {
                 report(plan.command, failing)
-                return
+                // A restart normally cancels this monitor. If healing is paused, exhausted or
+                // cannot restart the engine, keep observing instead of stopping forever.
+                failing.forEach(failures::remove)
+                delay(interval)
+                continue
             }
             delay(if (failures.isEmpty()) interval else RECHECK_DELAY)
         }
