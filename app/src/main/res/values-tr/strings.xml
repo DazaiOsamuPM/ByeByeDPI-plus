@@ -190,11 +190,10 @@
     <string name="main_btn_test">Test</string>
     <string name="main_btn_list">Listeler</string>
     <string name="donate">Bağış yapın</string>
-    <string name="donate_message">Uygulama işinize yaradıysa, bana bir fincan kahve ısmarlayabilirsiniz ☕️</string>
-    <string name="donate_cloudtips">💳 CloudTips (yalnızca Rusya kartları)</string>
-    <string name="donate_boosty">🧡 Boosty (Rusya ve uluslararası kartlar)</string>
-    <string name="donate_telegram_bot">🍰 Telegram Bot (kartlar, cüzdanlar, kripto)</string>
-    <string name="donate_thanks">Destek ve katılımınız için teşekkürler ❤️</string>
+    <string name="donate_message">Destek bağlantıları henüz yapılandırılmadı. Sonraki sürümlerde eklenecek.</string>
+    <string name="telegram_placeholder">Telegram kanal bağlantısı henüz yapılandırılmadı. Sonraki sürümlerde eklenecek.</string>
+    <string name="links_coming_soon">Bağlantı yakında eklenecek</string>
+    <string name="link_open_failed">Bağlantı açılamadı</string>
     <string name="dns_system">Sistem</string>
     <string name="dns_google">Google</string>
     <string name="dns_cloudflare">Cloudflare</string>
