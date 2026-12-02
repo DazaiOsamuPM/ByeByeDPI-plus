@@ -51,6 +51,9 @@
     <string name="heal_action_retest">Re-test</string>
     <string name="heal_retest_failed">Auto re-test found no working strategies.</string>
     <string name="heal_retest_done">Auto re-test finished, new strategies applied.</string>
+    <string name="heal_retest_start_failed">Could not start the auto re-test. Open the app and try again.</string>
+    <string name="heal_retest_interrupted">The auto re-test was stopped or did not finish. Your previous settings are unchanged.</string>
+    <string name="heal_retest_outdated">Auto re-test results were not applied because settings, domain lists or the network changed during the test.</string>
     <string name="heal_paused_text">Automatic switching is paused after a rollback: %1$s. Open Plus status or run the test again.</string>
     <string name="heal_verified_text">The new strategy passed verification: %1$s</string>
     <string name="heal_rollback_text">The new strategy did not improve the result and was rolled back: %1$s</string>
@@ -109,7 +112,9 @@
     <string name="plus_outcome_best_strategies">best candidates restored</string>
     <string name="plus_outcome_paused">automatic switching paused</string>
     <string name="plus_outcome_retest">new test started</string>
+    <string name="plus_outcome_discarded">result discarded because inputs changed</string>
 
+    <string name="plus_action_in_progress">Working. This may take a while…</string>
     <string name="plus_action_checked">Services checked: %1$d</string>
     <string name="plus_action_rollback_done">Previous strategy restored for %1$d services</string>
     <string name="plus_action_reset_done">Self-healing reset</string>

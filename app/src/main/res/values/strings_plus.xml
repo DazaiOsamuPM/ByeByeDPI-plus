@@ -52,6 +52,9 @@
     <string name="heal_action_retest">Подобрать заново</string>
     <string name="heal_retest_failed">Автоподбор не нашёл рабочих стратегий.</string>
     <string name="heal_retest_done">Автоподбор завершён, новые стратегии применены.</string>
+    <string name="heal_retest_start_failed">Не удалось запустить автоподбор. Откройте приложение и повторите действие.</string>
+    <string name="heal_retest_interrupted">Автоподбор был остановлен или не завершился. Прежние настройки не изменены.</string>
+    <string name="heal_retest_outdated">Результаты автоподбора не применены: за время теста изменились настройки, списки доменов или сеть.</string>
     <string name="heal_paused_text">Автопереключение приостановлено после отката: %1$s. Проверьте состояние Plus или запустите подбор заново.</string>
     <string name="heal_verified_text">Новая стратегия прошла проверку: %1$s</string>
     <string name="heal_rollback_text">Новая стратегия не улучшила результат, выполнен откат: %1$s</string>
@@ -110,7 +113,9 @@
     <string name="plus_outcome_best_strategies">лучшие варианты восстановлены</string>
     <string name="plus_outcome_paused">автопереключение приостановлено</string>
     <string name="plus_outcome_retest">запущен новый подбор</string>
+    <string name="plus_outcome_discarded">результат отброшен из-за изменения настроек</string>
 
+    <string name="plus_action_in_progress">Выполняется действие. Это может занять некоторое время…</string>
     <string name="plus_action_checked">Проверено сервисов: %1$d</string>
     <string name="plus_action_rollback_done">Восстановлена предыдущая стратегия, сервисов: %1$d</string>
     <string name="plus_action_reset_done">Самовосстановление сброшено</string>
