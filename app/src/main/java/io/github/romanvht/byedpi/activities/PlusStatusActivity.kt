@@ -3,6 +3,7 @@ package io.github.romanvht.byedpi.activities
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -33,6 +34,7 @@ import java.util.Locale
 class PlusStatusActivity : BaseActivity() {
     private lateinit var binding: ActivityPlusStatusBinding
     private var currentPlan: ServicePlan? = null
+    private var planActive = false
     private var busy = false
     private var refreshJob: Job? = null
     private val dateFormat: DateFormat by lazy { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
@@ -100,6 +102,7 @@ class PlusStatusActivity : BaseActivity() {
                 )
             }
             currentPlan = content.plan
+            planActive = content.active
             render(content)
             updateButtons()
         }
@@ -197,6 +200,9 @@ class PlusStatusActivity : BaseActivity() {
     ) {
         if (busy) return
         busy = true
+        binding.actionProgress.visibility = View.VISIBLE
+        binding.actionStatus.setText(R.string.plus_action_in_progress)
+        binding.actionStatus.visibility = View.VISIBLE
         updateButtons()
         lifecycleScope.launch {
             val result = try {
@@ -215,16 +221,21 @@ class PlusStatusActivity : BaseActivity() {
                 SelfHealing.ActionStatus.FAILED -> getString(R.string.plus_action_failed)
             }
             Toast.makeText(this@PlusStatusActivity, message, Toast.LENGTH_LONG).show()
+            binding.actionStatus.text = message
+            binding.actionProgress.visibility = View.GONE
             busy = false
             refresh()
         }
     }
 
     private fun updateButtons() {
-        val hasPlan = currentPlan != null
-        binding.checkNowButton.isEnabled = !busy && hasPlan
-        binding.rollbackButton.isEnabled = !busy && hasPlan
-        binding.resetButton.isEnabled = !busy && hasPlan
+        val hasActivePlan = currentPlan != null && planActive
+        val hasPrevious = currentPlan?.services?.any {
+            it.previousCurrent in it.candidates.indices && it.previousCurrent != it.current
+        } == true
+        binding.checkNowButton.isEnabled = !busy && hasActivePlan
+        binding.rollbackButton.isEnabled = !busy && hasActivePlan && hasPrevious
+        binding.resetButton.isEnabled = !busy && hasActivePlan
     }
 
     private fun confirmReset() {
@@ -329,6 +340,7 @@ class PlusStatusActivity : BaseActivity() {
             "best_strategies" -> R.string.plus_outcome_best_strategies
             "paused" -> R.string.plus_outcome_paused
             "retest" -> R.string.plus_outcome_retest
+            "discarded" -> R.string.plus_outcome_discarded
             else -> return value
         }
         return getString(label)

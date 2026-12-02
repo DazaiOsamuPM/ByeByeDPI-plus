@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.edit
 import androidx.preference.*
@@ -69,6 +70,24 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         findPreferenceNotNull<Preference>("donate")
             .setOnPreferenceClickListener {
                 showDonateDialog()
+                true
+            }
+
+        findPreferenceNotNull<Preference>("telegram_group")
+            .setOnPreferenceClickListener {
+                showTelegramDialog()
+                true
+            }
+
+        findPreferenceNotNull<Preference>("source_code")
+            .setOnPreferenceClickListener {
+                openUrl(getString(R.string.source_code_url))
+                true
+            }
+
+        findPreferenceNotNull<Preference>("documentation")
+            .setOnPreferenceClickListener {
+                openUrl(getString(R.string.documentation_url))
                 true
             }
 
@@ -258,31 +277,27 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
     }
 
     private fun showDonateDialog() {
-        val context = requireContext()
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.donate)
+            .setMessage(R.string.donate_message)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
 
-        val items = arrayOf(
-            getString(R.string.donate_message),
-            getString(R.string.donate_cloudtips),
-            getString(R.string.donate_boosty),
-            getString(R.string.donate_telegram_bot),
-            getString(R.string.donate_thanks),
-        )
-
-        AlertDialog.Builder(context)
-            .setTitle(getString(R.string.donate))
-            .setItems(items) { _, which ->
-                when (which) {
-                    1 -> openUrl("https://pay.cloudtips.ru/p/92c754db")
-                    2 -> openUrl("https://boosty.to/romanvht/donate")
-                    3 -> openUrl("https://t.me/romanvht_donate_bot")
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
+    private fun showTelegramDialog() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.telegram_link)
+            .setMessage(R.string.telegram_placeholder)
+            .setPositiveButton(android.R.string.ok, null)
             .show()
     }
 
     private fun openUrl(url: String) {
-        val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-        startActivity(intent)
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not open link", e)
+            Toast.makeText(requireContext(), R.string.link_open_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 }
