@@ -1,0 +1,83 @@
+name: Upstream updates
+
+# Weekly check for new releases of the projects ByeByeDPI+ is built from.
+# Opens (or updates) one issue when something newer than the versions below is out.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const fs = require('fs');
+            const { execSync } = require('child_process');
+            // Versions this repository is based on, read from the repository itself
+            const patches = fs.readFileSync('app/src/main/cpp/byedpi/PATCHES.md', 'utf8');
+            const byedpi = (patches.match(/\((\d+\.\d+(?:\.\d+)?)\)/) || [])[1];
+            const gradle = fs.readFileSync('app/build.gradle.kts', 'utf8');
+            const base = (gradle.match(/versionName = "([\d.]+)-plus/) || [])[1];
+            const hevCommit = execSync('git ls-tree HEAD app/src/main/jni/hev-socks5-tunnel').toString().split(/\s+/)[2];
+
+            const norm = v => (v || '').replace(/^v/, '');
+            const newer = (a, b) => {
+              const pa = norm(a).split(/[.-]/).map(n => parseInt(n, 10) || 0);
+              const pb = norm(b).split(/[.-]/).map(n => parseInt(n, 10) || 0);
+              for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+                if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+              }
+              return false;
+            };
+            const latest = async (full) => {
+              const [owner, repo] = full.split('/');
+              const { data } = await github.rest.repos.getLatestRelease({ owner, repo });
+              return data;
+            };
+
+            const lines = [];
+            try {
+              const r = await latest('hufrea/byedpi');
+              if (byedpi && newer(r.tag_name, byedpi)) {
+                lines.push(`- **hufrea/byedpi** ${r.tag_name} (vendored ${byedpi}, see app/src/main/cpp/byedpi/PATCHES.md): ${r.html_url}`);
+              }
+            } catch (e) { core.warning(`byedpi: ${e.message}`); }
+            try {
+              const r = await latest('romanvht/ByeByeDPI');
+              if (base && newer(r.tag_name, base)) {
+                lines.push(`- **romanvht/ByeByeDPI** ${r.tag_name} (this fork is based on ${base}): ${r.html_url}`);
+              }
+            } catch (e) { core.warning(`ByeByeDPI: ${e.message}`); }
+            try {
+              const r = await latest('heiher/hev-socks5-tunnel');
+              const { data: commit } = await github.rest.repos.getCommit({ owner: 'heiher', repo: 'hev-socks5-tunnel', ref: r.tag_name });
+              if (hevCommit && commit.sha !== hevCommit) {
+                lines.push(`- **heiher/hev-socks5-tunnel** ${r.tag_name} (submodule is at ${hevCommit.slice(0, 7)}): ${r.html_url}`);
+              }
+            } catch (e) { core.warning(`hev-socks5-tunnel: ${e.message}`); }
+
+            if (lines.length === 0) {
+              core.info('Everything is up to date');
+              return;
+            }
+            const title = 'Upstream updates available';
+            const body = 'New upstream releases (checked automatically every week):\n\n' + lines.join('\n') +
+              '\n\nReview the changes and port what is needed.';
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', creator: 'github-actions[bot]',
+            });
+            const existing = issues.find(i => i.title === title);
+            if (existing) {
+              await github.rest.issues.update({ owner: context.repo.owner, repo: context.repo.repo, issue_number: existing.number, body });
+            } else {
+              await github.rest.issues.create({ owner: context.repo.owner, repo: context.repo.repo, title, body });
+            }
