@@ -20,6 +20,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 
 #include "params.h"
@@ -39,5 +40,21 @@ bool quic_block_outgoing(const union sockaddr_u *dst,
 /* server -> client datagram (used to learn addresses from DNS) */
 void quic_block_incoming(const union sockaddr_u *src,
         const char *data, ssize_t n);
+
+/* Aggregate statistics only; destination addresses never leave the native process. */
+#define QUIC_STATS_MAX_SERVICES 64
+struct quic_stats_snapshot {
+    uint64_t blocked_total;
+    uint64_t tcp_fallback_total;
+    uint64_t blocked[QUIC_STATS_MAX_SERVICES];
+    uint64_t tcp_fallback[QUIC_STATS_MAX_SERVICES];
+};
+
+/* Configured before the proxy starts. data is a space/newline separated host list. */
+int quic_stats_add_service(unsigned int index, char *data, size_t size);
+void quic_stats_get(struct quic_stats_snapshot *out);
+
+/* Called only after a successful outgoing TCP connection. */
+void quic_block_tcp_connected(const union sockaddr_u *dst);
 
 #endif

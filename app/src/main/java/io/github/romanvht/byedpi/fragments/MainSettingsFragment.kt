@@ -4,17 +4,18 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.edit
 import androidx.preference.*
 import io.github.romanvht.byedpi.R
 import io.github.romanvht.byedpi.BuildConfig
+import io.github.romanvht.byedpi.activities.PlusStatusActivity
 import io.github.romanvht.byedpi.activities.TestActivity
 import io.github.romanvht.byedpi.data.Mode
 import io.github.romanvht.byedpi.data.PrivateDnsState
 import io.github.romanvht.byedpi.plus.QuicBlock
 import io.github.romanvht.byedpi.plus.ServicePlanStore
-import io.github.romanvht.byedpi.plus.ServicePlanText
 import io.github.romanvht.byedpi.utility.*
 import androidx.core.net.toUri
 
@@ -31,7 +32,9 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.main_settings, rootKey)
 
-        setEditTextPreferenceListener("byedpi_proxy_ip") { checkIp(it) }
+        setEditTextPreferenceListener("byedpi_proxy_ip") { ip ->
+            checkIp(ip).also { valid -> if (valid && !isLoopbackAddress(ip)) showOpenProxyWarning() }
+        }
         setEditTestPreferenceListenerPort("byedpi_proxy_port")
         setEditTextPreferenceListener("dns_ip") { it.isBlank() || checkNotLocalIp(it) }
 
@@ -69,6 +72,24 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         findPreferenceNotNull<Preference>("donate")
             .setOnPreferenceClickListener {
                 showDonateDialog()
+                true
+            }
+
+        findPreferenceNotNull<Preference>("telegram_group")
+            .setOnPreferenceClickListener {
+                showTelegramDialog()
+                true
+            }
+
+        findPreferenceNotNull<Preference>("source_code")
+            .setOnPreferenceClickListener {
+                openUrl(getString(R.string.source_code_url))
+                true
+            }
+
+        findPreferenceNotNull<Preference>("documentation")
+            .setOnPreferenceClickListener {
+                openUrl(getString(R.string.documentation_url))
                 true
             }
 
@@ -117,34 +138,9 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
 
         findPreferenceNotNull<Preference>("service_plan")
             .setOnPreferenceClickListener {
-                showServicePlanDialog()
+                startActivity(Intent(requireContext(), PlusStatusActivity::class.java))
                 true
             }
-    }
-
-    private fun showServicePlanDialog() {
-        val context = requireContext()
-        val plan = ServicePlanStore.load(context)
-        val openTest = { startActivity(Intent(context, TestActivity::class.java)) }
-        if (plan == null) {
-            AlertDialog.Builder(context)
-                .setTitle(R.string.service_plan_title)
-                .setMessage(R.string.service_plan_help)
-                .setPositiveButton(R.string.title_test) { _, _ -> openTest() }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-            return
-        }
-        AlertDialog.Builder(context)
-            .setTitle(R.string.service_plan_title)
-            .setMessage(ServicePlanText.describe(context, plan))
-            .setPositiveButton(R.string.title_test) { _, _ -> openTest() }
-            .setNeutralButton(R.string.service_plan_reset) { _, _ ->
-                ServicePlanStore.clear(context)
-                updatePreferences()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
     private fun updatePlusPreferences() {
@@ -282,32 +278,37 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
             .show()
     }
 
+    /** A SOCKS proxy without authentication on a non-loopback address is open to the whole local network */
+    private fun showOpenProxyWarning() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.proxy_open_warning_title)
+            .setMessage(R.string.proxy_open_warning_text)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
     private fun showDonateDialog() {
-        val context = requireContext()
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.donate)
+            .setMessage(R.string.donate_message)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
 
-        val items = arrayOf(
-            getString(R.string.donate_message),
-            getString(R.string.donate_cloudtips),
-            getString(R.string.donate_boosty),
-            getString(R.string.donate_telegram_bot),
-            getString(R.string.donate_thanks),
-        )
-
-        AlertDialog.Builder(context)
-            .setTitle(getString(R.string.donate))
-            .setItems(items) { _, which ->
-                when (which) {
-                    1 -> openUrl("https://pay.cloudtips.ru/p/92c754db")
-                    2 -> openUrl("https://boosty.to/romanvht/donate")
-                    3 -> openUrl("https://t.me/romanvht_donate_bot")
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
+    private fun showTelegramDialog() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.telegram_link)
+            .setMessage(R.string.telegram_placeholder)
+            .setPositiveButton(android.R.string.ok, null)
             .show()
     }
 
     private fun openUrl(url: String) {
-        val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-        startActivity(intent)
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not open link", e)
+            Toast.makeText(requireContext(), R.string.link_open_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 }

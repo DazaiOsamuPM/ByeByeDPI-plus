@@ -22,6 +22,10 @@ object ServicePlanText {
             }
             append('\n')
         }
+        val dropped = plan.services.filter { it.id in plan.droppedServices }.map { it.name }
+        if (dropped.isNotEmpty()) {
+            append('\n').append(context.getString(R.string.plan_dropped, dropped.joinToString())).append('\n')
+        }
         append('\n')
         if (fallback != null) {
             append(context.getString(R.string.plan_fallback, plan.fallbackScore)).append('\n').append(fallback)

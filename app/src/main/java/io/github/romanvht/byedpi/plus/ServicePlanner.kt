@@ -38,7 +38,8 @@ object ServicePlanner {
         now: Long = System.currentTimeMillis(),
     ): ServicePlan? {
         val tested = results
-            .filter { it.siteResults.isNotEmpty() && it.command.isNotBlank() }
+            // strategies screened out by the quick test have results for a small sample only
+            .filter { !it.skipped && it.siteResults.isNotEmpty() && it.command.isNotBlank() }
             .distinctBy { it.command.trim() }
         if (tested.isEmpty()) return null
         val overallScores = tested.associate { it.command to overall(it) }
@@ -57,7 +58,7 @@ object ServicePlanner {
         val choices = services.mapNotNull { service ->
             val sites = service.domains.map { key(it) }.filter { it.isNotEmpty() }.toSet()
             if (sites.isEmpty()) return@mapNotNull null
-            val filter = sites.mapNotNull { StrategyComposer.registrableDomain(it) }.distinct()
+            val filter = sites.mapNotNull { StrategyComposer.filterDomain(it) }.distinct()
             if (filter.isEmpty()) return@mapNotNull null
 
             val ranked = tested.mapNotNull { result ->
@@ -106,8 +107,38 @@ object ServicePlanner {
     fun advance(plan: ServicePlan, serviceId: String): Boolean {
         val service = plan.services.firstOrNull { it.id == serviceId } ?: return false
         if (service.current + 1 >= service.candidates.size) return false
+        service.previousCurrent = service.current
         service.current++
         plan.command = StrategyComposer.compose(plan)
         return true
+    }
+
+    /** Restores the candidate used before the last switch. */
+    fun rollback(plan: ServicePlan, serviceId: String): Boolean {
+        val service = plan.services.firstOrNull { it.id == serviceId } ?: return false
+        val target = when {
+            service.previousCurrent in service.candidates.indices && service.previousCurrent != service.current ->
+                service.previousCurrent
+            service.current > 0 -> service.current - 1
+            else -> return false
+        }
+        service.current = target
+        service.previousCurrent = -1
+        plan.command = StrategyComposer.compose(plan)
+        return true
+    }
+
+    /** Returns every service to its best candidate and clears switch-rate history. */
+    fun reset(plan: ServicePlan) {
+        for (service in plan.services) {
+            service.current = 0
+            service.previousCurrent = -1
+            service.lastSwitchAt = 0L
+            service.lastSwitchReason = ""
+            service.switchingPaused = false
+        }
+        plan.fallbackCurrent = 0
+        plan.healHistory.clear()
+        plan.command = StrategyComposer.compose(plan)
     }
 }

@@ -220,34 +220,25 @@
         <Preference
             android:key="donate"
             android:icon="@drawable/ic_favorite"
-            android:title="@string/donate" />
+            android:title="@string/donate"
+            android:summary="@string/links_coming_soon" />
 
         <Preference
             android:key="telegram_group"
             android:title="@string/telegram_link"
-            android:icon="@drawable/ic_telegram">
-            <intent
-                android:action="android.intent.action.VIEW"
-                android:data="https://t.me/byebyedpi_group" />
-        </Preference>
+            android:icon="@drawable/ic_telegram"
+            android:summary="@string/links_coming_soon" />
 
         <Preference
             android:key="source_code"
             android:title="@string/source_code_link"
-            android:icon="@drawable/ic_github">
-            <intent
-                android:action="android.intent.action.VIEW"
-                android:data="https://github.com/romanvht/ByeDPIAndroid" />
-        </Preference>
+            android:icon="@drawable/ic_github"
+            android:summary="@string/source_code_url" />
 
         <Preference
             android:key="documentation"
             android:icon="@drawable/ic_documentation"
-            android:title="@string/documentation_link">
-            <intent
-                android:action="android.intent.action.VIEW"
-                android:data="https://byebyedpi.xyz" />
-        </Preference>
+            android:title="@string/documentation_link" />
 
         <Preference
             android:key="version"

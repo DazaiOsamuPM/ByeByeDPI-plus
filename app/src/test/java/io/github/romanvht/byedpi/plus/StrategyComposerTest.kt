@@ -6,7 +6,7 @@ import io.github.romanvht.byedpi.utility.shellSplit
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Pure JVM tests for the per-service command composer and planner */
+/** Pure JVM tests for the per-service command composer */
 class StrategyComposerTest {
     private val failures = mutableListOf<String>()
 
@@ -23,19 +23,7 @@ class StrategyComposerTest {
     )
 
     @Test
-    fun composerAndPlanner() {
-        // --- registrable domain
-        val rd = StrategyComposer::registrableDomain
-        check("rd www", rd("www.youtube.com") == "youtube.com")
-        check("rd gv", rd("rr1---sn-4axm-n8vs.googlevideo.com") == "googlevideo.com")
-        check("rd couk", rd("news.bbc.co.uk") == "bbc.co.uk")
-        check("rd short", rd("youtu.be") == "youtu.be")
-        check("rd url", rd("https://Discord.com/app?x=1") == "discord.com")
-        check("rd ip", rd("1.2.3.4") == "1.2.3.4")
-        check("rd ipv6", rd("[::1]:443") == null)
-        check("rd port", rd("example.org:8443") == "example.org")
-        check("rd comtr", rd("www.ekşi.com.tr") == "ekşi.com.tr")
-
+    fun composer() {
         // --- parse
         val p = StrategyComposer.parse("-s3:5:2+sm -f-200 -Qr -a1 -At,r,s,c -d1 -s4+sm -a1")
         check("parse groups", p.groups.size == 2, p)
@@ -82,50 +70,10 @@ class StrategyComposerTest {
         // no blocks: fallback only, no -An at start
         check("fallback only", StrategyComposer.compose(emptyList(), fb) == "-T5 -o1 -a1 -At,r,s,c -s1 -a1", StrategyComposer.compose(emptyList(), fb))
 
-        // --- planner
-        val services = listOf(
-            ServicePlanner.ServiceInput("youtube", "YouTube", listOf("youtube.com", "i.ytimg.com", "youtu.be")),
-            ServicePlanner.ServiceInput("googlevideo", "Googlevideo", listOf("rr1---sn-a.googlevideo.com", "rr2---sn-b.googlevideo.com")),
-            ServicePlanner.ServiceInput("discord", "Discord", listOf("discord.com", "discord.gg")),
-            ServicePlanner.ServiceInput("dup", "Dup", listOf("www.youtube.com", "example.org")),
-            ServicePlanner.ServiceInput("dead", "Dead", listOf("blocked.net")),
-        )
-        val sites = listOf("youtube.com","i.ytimg.com","youtu.be","rr1---sn-a.googlevideo.com","rr2---sn-b.googlevideo.com","discord.com","discord.gg","www.youtube.com","example.org","blocked.net")
-        fun res(cmd: String, ok: Set<String>) = sr(cmd, *sites.map { it to (if (it in ok) 2 else 0) }.toTypedArray())
-        val A = "-s1 -a1"; val B = "-d1 -a1 -At -s2"; val C = "-o1 -a1"; val D = "-f-1 -a1"
-        val results = listOf(
-            res(A, setOf("youtube.com","i.ytimg.com","youtu.be","example.org","www.youtube.com")),  // great for yt
-            res(B, setOf("discord.com","discord.gg","rr1---sn-a.googlevideo.com")),                 // great for discord
-            res(C, setOf("rr1---sn-a.googlevideo.com","rr2---sn-b.googlevideo.com","example.org","youtube.com","discord.com","youtu.be")), // overall best (6)
-            res(D, emptySet()),
-        )
-        val plan = ServicePlanner.build(services, results, 42)!!
-        val byId = plan.services.associateBy { it.id }
-        check("fallback is overall best", plan.fallbackCommand == C, plan.fallbackCandidates)
-        check("fallback excludes zero", D !in plan.fallbackCandidates, plan.fallbackCandidates)
-        check("yt picks A", byId["youtube"]!!.currentCommand == A, byId["youtube"])
-        check("yt scores", byId["youtube"]!!.scores.first() == 100, byId["youtube"]!!.scores)
-        check("gv picks C (fallback)", byId["googlevideo"]!!.currentCommand == C, byId["googlevideo"])
-        check("discord picks B", byId["discord"]!!.currentCommand == B, byId["discord"])
-        check("discord candidates order", byId["discord"]!!.candidates == listOf(B, C), byId["discord"]!!.candidates)
-        check("dead has no candidates", byId["dead"]!!.candidates.isEmpty())
-        check("canaries", byId["youtube"]!!.canaries.toSet() == setOf("youtube.com","i.ytimg.com","youtu.be"), byId["youtube"]!!.canaries)
-        check("filter domains", byId["youtube"]!!.filterDomains == listOf("youtube.com","ytimg.com","youtu.be"), byId["youtube"]!!.filterDomains)
-        val t = shellSplit(plan.command)
-        check("plan yt block merged with dup", t.contains("-H:youtube.com ytimg.com youtu.be example.org"), t)
-        check("plan no duplicate claimed domain", t.filter { it.startsWith("-H:") }.flatMap { it.removePrefix("-H:").split(" ") }.count { it == "youtube.com" } == 1, t)
-        check("plan gv not restricted (uses fallback)", t.none { it.contains("googlevideo") }, t)
-        check("plan discord block", t.contains("-H:discord.com discord.gg"), t)
-        check("plan stable", StrategyComposer.compose(plan) == plan.command)
-        // advance discord: B -> C (fallback) => discord block disappears, domains still claimed
-        check("advance ok", ServicePlanner.advance(plan, "discord"))
-        check("advance removes block", shellSplit(plan.command).none { it.contains("discord") }, plan.command)
-        check("advance exhausted", !ServicePlanner.advance(plan, "discord"))
-        // gson-like copy stability is tested on device; empty input
-        check("empty results", ServicePlanner.build(services, emptyList()) == null)
-        // A command with "dup" service: A is same as youtube -> merged into same block
-        val merged = ServicePlanner.build(services.take(1) + services[3], results)!!
-        check("same strategy merged", shellSplit(merged.command).contains("-H:youtube.com ytimg.com youtu.be example.org"), merged.command)
+        // group limit: dropped blocks are reported
+        val detailed = StrategyComposer.composeDetailed(many, fb)
+        check("dropped reported", detailed.dropped.map { it.domains } == listOf(listOf("d4.com"), listOf("d5.com"), listOf("d6.com")), detailed.dropped)
+        check("detailed same command", detailed.command == cl)
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 }

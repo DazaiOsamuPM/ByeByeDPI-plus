@@ -7,7 +7,9 @@ data class StrategyResult(
     var currentProgress: Int = 0,
     var isCompleted: Boolean = false,
     val siteResults: MutableList<SiteResult> = mutableListOf(),
-    var isExpanded: Boolean = false
+    var isExpanded: Boolean = false,
+    /** Screened out by the first stage of the quick test, siteResults hold only the sample */
+    var skipped: Boolean = false,
 ) {
     val successPercentage: Int
         get() = if (totalRequests > 0) (successCount * 100) / totalRequests else 0

@@ -6,7 +6,9 @@ import android.content.SharedPreferences
 import android.net.VpnService
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.core.content.edit
+import io.github.romanvht.byedpi.R
 import io.github.romanvht.byedpi.data.AppStatus
 import io.github.romanvht.byedpi.data.Mode
 import io.github.romanvht.byedpi.data.RESTART_ACTION
@@ -23,9 +25,12 @@ class ToggleActivity : Activity() {
 
     companion object {
         private const val TAG = "ToggleServiceActivity"
+        private const val VPN_PERMISSION_REQUEST = 41
     }
 
     private lateinit var prefs: SharedPreferences
+    private var pendingAction: String? = null
+    private var pendingMode: Mode? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,9 +44,10 @@ class ToggleActivity : Activity() {
         val onlyStart = intent.getBooleanExtra("only_start", false)
         val onlyStop = intent.getBooleanExtra("only_stop", false)
 
-        when {
+        val shouldFinish = when {
             onlyUpdate -> {
                 Log.i(TAG, "Only update strategy")
+                true
             }
             onlyStart -> {
                 val (status) = appStatus
@@ -49,6 +55,7 @@ class ToggleActivity : Activity() {
                     startService()
                 } else {
                     Log.i(TAG, "Service already running")
+                    true
                 }
             }
             onlyStop -> {
@@ -58,35 +65,53 @@ class ToggleActivity : Activity() {
                 } else {
                     Log.i(TAG, "Service already stopped")
                 }
+                true
             }
-            else -> {
-                toggleService(updated)
-            }
+            else -> toggleService(updated)
         }
 
-        finish()
+        if (shouldFinish) finish()
     }
 
-    private fun startService() {
+    private fun startService(): Boolean {
         val mode = prefs.mode()
-
-        if (mode == Mode.VPN && VpnService.prepare(this) != null) {
-            return
-        }
-
+        if (!requestVpnPermission(START_ACTION, mode)) return false
         sendServiceAction(START_ACTION, mode)
         Log.i(TAG, "Toggle service start")
+        return true
     }
 
-    private fun restartService() {
+    private fun restartService(): Boolean {
         val mode = prefs.mode()
-
-        if (mode == Mode.VPN && VpnService.prepare(this) != null) {
-            return
-        }
-
+        if (!requestVpnPermission(RESTART_ACTION, mode)) return false
         sendServiceAction(RESTART_ACTION, mode)
-        Log.i(TAG, "Toggle service start")
+        Log.i(TAG, "Toggle service restart")
+        return true
+    }
+
+    private fun requestVpnPermission(action: String, mode: Mode): Boolean {
+        if (mode != Mode.VPN) return true
+        val permission = VpnService.prepare(this) ?: return true
+        pendingAction = action
+        pendingMode = mode
+        startActivityForResult(permission, VPN_PERMISSION_REQUEST)
+        return false
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != VPN_PERMISSION_REQUEST) return
+        val action = pendingAction
+        val mode = pendingMode
+        pendingAction = null
+        pendingMode = null
+        if (resultCode == RESULT_OK && action != null && mode != null) {
+            sendServiceAction(action, mode)
+        } else {
+            Toast.makeText(this, R.string.vpn_permission_denied, Toast.LENGTH_SHORT).show()
+        }
+        finish()
     }
 
     private fun stopService() {
@@ -99,17 +124,14 @@ class ToggleActivity : Activity() {
             .putExtra(ServiceActionReceiver.EXTRA_MODE, mode.name))
     }
 
-    private fun toggleService(restart: Boolean) {
+    private fun toggleService(restart: Boolean): Boolean {
         val (status) = appStatus
-        when (status) {
-            AppStatus.Halted -> {
-                startService()
-            }
+        return when (status) {
+            AppStatus.Halted -> startService()
             AppStatus.Running -> {
-                if (restart) {
-                    restartService()
-                } else {
+                if (restart) restartService() else {
                     stopService()
+                    true
                 }
             }
         }
@@ -119,7 +141,7 @@ class ToggleActivity : Activity() {
         val current = prefs.getCmdArgs()
         if (strategy != null && strategy != current) {
             prefs.edit(commit = true) { putString("byedpi_cmd_args", strategy) }
-            Log.i(TAG, "Strategy updated to: $strategy")
+            Log.i(TAG, "Strategy updated")
             return true
         }
         return false

@@ -21,7 +21,7 @@ object StrategyComposer {
     private const val GLOBAL_OPTS = "NXUkIbcxFTgZW"
 
     /** options managed by the app or harmful inside a composed command */
-    private const val DROPPED_OPTS = "ipDwEhvP"
+    const val DROPPED_OPTS = "ipDwEhvP"
 
     private val LONG_OPTS = mapOf(
         "daemon" to 'D', "pidfile" to 'w', "no-domain" to 'N', "no-ipv6" to 'X', "no-udp" to 'U',
@@ -54,7 +54,10 @@ object StrategyComposer {
     }
 
     /** Splits byedpi options into process-wide options and groups, like getopt does */
-    fun parse(command: String): Parsed {
+    fun parse(command: String): Parsed = group(options(command))
+
+    /** All options of a command in order, before splitting into groups */
+    fun options(command: String): List<Opt> {
         val tokens = shellSplit(command).dropWhile { !it.startsWith("-") }
         val opts = mutableListOf<Opt>()
         var i = 0
@@ -91,7 +94,10 @@ object StrategyComposer {
                 else -> opts += Opt(null, listOf(token))
             }
         }
+        return opts
+    }
 
+    private fun group(opts: List<Opt>): Parsed {
         val globals = mutableListOf<Opt>()
         val groups = mutableListOf<Group>()
         var trigger: List<String> = emptyList()
@@ -116,22 +122,36 @@ object StrategyComposer {
     /** Number of groups a strategy occupies */
     fun groupCount(command: String): Int = parse(command).groups.size
 
-    /** Composes the command for the plan in its current state */
+    /**
+     * Composes the command for the plan in its current state.
+     * Services whose block did not fit into the group limit are recorded in [ServicePlan.droppedServices]:
+     * their sites are handled by the fallback strategy.
+     */
     fun compose(plan: ServicePlan): String {
         val fallback = plan.fallbackCommand
         val blocks = LinkedHashMap<String, MutableList<String>>()
+        val owners = LinkedHashMap<String, MutableList<String>>()
         val claimed = HashSet<String>()
         for (service in plan.services) {
             val command = service.currentCommand ?: continue
             val fresh = service.filterDomains.filter { claimed.add(it) }
             if (fresh.isEmpty() || command == fallback) continue
             blocks.getOrPut(command) { mutableListOf() } += fresh
+            owners.getOrPut(command) { mutableListOf() } += service.id
         }
-        return compose(blocks.map { Block(it.key, it.value) }, fallback)
+        val composition = composeDetailed(blocks.map { Block(it.key, it.value) }, fallback)
+        plan.droppedServices = composition.dropped.flatMap { owners[it.command].orEmpty() }.distinct()
+        return composition.command
     }
 
+    /** Result of composing: the command and the blocks that did not fit into [MAX_GROUPS] */
+    data class Composition(val command: String, val dropped: List<Block>)
+
     /** Composes blocks in order, the fallback strategy (if any) is applied to everything else */
-    fun compose(blocks: List<Block>, fallback: String?): String {
+    fun compose(blocks: List<Block>, fallback: String?): String = composeDetailed(blocks, fallback).command
+
+    /** Composes blocks in order, the fallback strategy (if any) is applied to everything else */
+    fun composeDetailed(blocks: List<Block>, fallback: String?): Composition {
         val globals = LinkedHashMap<Char, Opt>()
         val out = mutableListOf<String>()
         var groups = 0
@@ -161,15 +181,19 @@ object StrategyComposer {
 
         val fallbackParsed = fallback?.let { parse(it) }?.takeIf { it.groups.size <= MAX_GROUPS }
         val budget = MAX_GROUPS - (fallbackParsed?.groups?.size ?: 0)
+        val dropped = mutableListOf<Block>()
         for (block in blocks) {
             val domains = block.domains?.filter { it.isNotBlank() }
             if (domains != null && domains.isEmpty()) continue
             val parsed = parse(block.command)
-            if (groups + parsed.groups.size > budget) continue
+            if (groups + parsed.groups.size > budget) {
+                dropped += block
+                continue
+            }
             emit(parsed, domains)
         }
         if (fallbackParsed != null) emit(fallbackParsed, null)
-        return render(globals.values.flatMap { it.tokens } + out)
+        return Composition(render(globals.values.flatMap { it.tokens } + out), dropped)
     }
 
     /** Joins tokens so that shellSplit returns exactly the same tokens */
@@ -186,17 +210,46 @@ object StrategyComposer {
     }
 
     private val IPV4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
-    private val SECOND_LEVEL = setOf("co", "com", "net", "org", "gov", "edu", "ac")
+    private val SECOND_LEVEL = setOf(
+        "co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "gob", "mil", "nom", "ltd", "plc", "sch",
+    )
 
-    /** Approximate registrable domain (eTLD+1): youtube.com for www.youtube.com, bbc.co.uk for news.bbc.co.uk */
-    fun registrableDomain(site: String): String? {
-        val host = site.trim().lowercase()
+    /**
+     * Registrable domains shared by many unrelated sites. A filter on the whole domain would route
+     * unrelated traffic (all Google APIs, every GitHub Pages site, ...) through one service's strategy,
+     * so these keep the full host name instead.
+     */
+    val SHARED_PLATFORMS = setOf(
+        "googleapis.com", "googleusercontent.com", "appspot.com", "blogspot.com", "firebaseapp.com", "web.app",
+        "github.io", "githubusercontent.com", "gitlab.io", "cloudfront.net", "amazonaws.com", "akamaized.net",
+        "akamaihd.net", "azureedge.net", "azurewebsites.net", "fastly.net", "herokuapp.com", "vercel.app",
+        "netlify.app", "pages.dev", "workers.dev", "b-cdn.net", "cdn77.org",
+    )
+
+    /** Lower-case ASCII (punycode) host of a site or URL, null when it is not a usable host name */
+    fun normalizeHost(site: String): String? {
+        val raw = site.trim()
             .substringAfter("://")
             .substringBefore('/')
             .substringBefore('?')
-            .let { if (it.startsWith("[")) return null else it.substringBefore(':') }
-            .trim('.')
+            .substringBefore('#')
+            .substringAfterLast('@')
+        if (raw.startsWith("[")) return null
+        val host = raw.substringBefore(':').trim('.')
         if (host.isEmpty() || host.any { it.isWhitespace() || it == '"' || it == '\'' }) return null
+        // TLS SNI carries IDN host names as punycode, filters must use the same form
+        val ascii = try {
+            java.net.IDN.toASCII(host, java.net.IDN.ALLOW_UNASSIGNED)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }.lowercase()
+        if (ascii.isEmpty() || ascii.any { it.code > 127 }) return null
+        return ascii
+    }
+
+    /** Approximate registrable domain (eTLD+1): youtube.com for www.youtube.com, bbc.co.uk for news.bbc.co.uk */
+    fun registrableDomain(site: String): String? {
+        val host = normalizeHost(site) ?: return null
         if (IPV4.matches(host)) return host
         val labels = host.split('.').filter { it.isNotEmpty() }
         if (labels.size <= 2) return labels.joinToString(".")
@@ -204,5 +257,17 @@ object StrategyComposer {
         val sld = labels[labels.size - 2]
         val count = if (tld.length == 2 && sld in SECOND_LEVEL) 3 else 2
         return labels.takeLast(count).joinToString(".")
+    }
+
+    /**
+     * Domain used in -H / --quic-block filters for a site of a service list.
+     * Usually the registrable domain; the full host for shared platforms, and null for a bare
+     * shared platform domain, which would match far too much.
+     */
+    fun filterDomain(site: String): String? {
+        val registrable = registrableDomain(site) ?: return null
+        if (registrable !in SHARED_PLATFORMS) return registrable
+        val host = normalizeHost(site)?.removePrefix("www.") ?: return null
+        return host.takeIf { it != registrable }
     }
 }

@@ -18,37 +18,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.net.HttpURLConnection
-import java.net.InetSocketAddress
-import java.net.Proxy
-import java.net.URL
 
-/**
- * Runs inside the engine process and periodically opens the canary sites of every service
- * through the local proxy. When a service stops working while the network itself is fine,
- * the main process is asked to switch that service to its next strategy.
- */
-internal class HealthMonitor(context: Context, host: String, private val port: Int) {
+/** Periodically checks canary sites through the local proxy and reports results to the main process. */
+internal class HealthMonitor(context: Context, host: String, port: Int) {
     companion object {
         private const val TAG = "HealthMonitor"
         private const val FIRST_CHECK_DELAY = 60_000L
         private const val RECHECK_DELAY = 60_000L
         private const val OFFLINE_DELAY = 60_000L
         private const val FAILURES_REQUIRED = 2
-        private const val PROBE_TIMEOUT = 10_000
-        private const val PROBE_LIMIT = 64L * 1024
     }
 
     private val context = context.applicationContext
-    private val host = when (host) {
-        "0.0.0.0" -> "127.0.0.1"
-        "::", "[::]" -> "::1"
-        else -> host
-    }
+    private val checker = ServiceHealthChecker(host, port)
     private var job: Job? = null
 
     fun start(scope: CoroutineScope) {
-        if (job != null) return
+        if (job?.isActive == true) return
         job = scope.launch(Dispatchers.IO) {
             try {
                 monitor()
@@ -81,58 +67,37 @@ internal class HealthMonitor(context: Context, host: String, private val port: I
 
         delay(FIRST_CHECK_DELAY)
         while (true) {
+            val detectedProfile = NetworkProfiles.current(context)
+            if (detectedProfile != NetworkProfiles.UNKNOWN && detectedProfile != plan.networkProfile) {
+                reportNetwork(detectedProfile)
+                delay(RECHECK_DELAY)
+                continue
+            }
             if (!networkValidated()) {
                 delay(OFFLINE_DELAY)
                 continue
             }
-            for (service in watched) {
-                val alive = isAlive(service)
-                if (alive) failures.remove(service.id) else failures[service.id] = (failures[service.id] ?: 0) + 1
-                Log.i(TAG, "${service.name}: ${if (alive) "ok" else "failing"}")
+            val results = checker.check(watched)
+            reportChecks(plan.command, plan.networkProfile, results)
+            for (result in results) {
+                if (result.successful) failures.remove(result.serviceId)
+                else failures[result.serviceId] = (failures[result.serviceId] ?: 0) + 1
+                Log.i(TAG, "${result.serviceName}: ${result.passed}/${result.total}")
             }
             val failing = failures.filterValues { it >= FAILURES_REQUIRED }.keys.toList()
             if (failing.isNotEmpty() && networkValidated()) {
                 report(plan.command, failing)
-                return
+                // A restart normally cancels this monitor. If healing is paused, exhausted or
+                // cannot restart the engine, keep observing instead of stopping forever.
+                failing.forEach(failures::remove)
+                delay(interval)
+                continue
             }
             delay(if (failures.isEmpty()) interval else RECHECK_DELAY)
         }
     }
 
-    private fun isAlive(service: ServiceChoice): Boolean = service.canaries.any { probe(it) }
-
-    /** Opens the site through the proxy and reads up to 64 KiB, which also catches the "freeze after 16 KiB" blocking */
-    private fun probe(site: String): Boolean {
-        var connection: HttpURLConnection? = null
-        return try {
-            val url = URL(if (site.startsWith("http://") || site.startsWith("https://")) site else "https://$site")
-            connection = url.openConnection(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port))) as HttpURLConnection
-            connection.connectTimeout = PROBE_TIMEOUT
-            connection.readTimeout = PROBE_TIMEOUT
-            connection.instanceFollowRedirects = true
-            connection.setRequestProperty("Connection", "close")
-            val code = connection.responseCode
-            val declared = connection.contentLength.toLong()
-            val limit = if (declared in 1..PROBE_LIMIT) declared else PROBE_LIMIT
-            var read = 0L
-            val stream = if (code in 200..399) connection.inputStream else connection.errorStream
-            stream?.use { input ->
-                val buffer = ByteArray(8192)
-                while (read < limit) {
-                    val count = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - read).toInt())
-                    if (count < 0) break
-                    read += count
-                }
-            }
-            code > 0 && (declared <= 0 || read >= limit)
-        } catch (_: Exception) {
-            false
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
-    /** True when some non-VPN network is validated by the system (so a failure is not just "no internet") */
+    /** True when some non-VPN network is validated by the system (so a failure is not just "no internet"). */
     private fun networkValidated(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         return try {
@@ -147,6 +112,25 @@ internal class HealthMonitor(context: Context, host: String, private val port: I
         } catch (_: Exception) {
             true
         }
+    }
+
+    private fun reportChecks(command: String, network: String, results: List<ServiceHealthResult>) {
+        context.sendBroadcast(Intent(context, HealReceiver::class.java).apply {
+            action = HealReceiver.ACTION_CHECKS
+            putExtra(HealReceiver.EXTRA_COMMAND, command)
+            putExtra(HealReceiver.EXTRA_NETWORK, network)
+            putExtra(HealReceiver.EXTRA_RESULT_IDS, results.map { it.serviceId }.toTypedArray())
+            putExtra(HealReceiver.EXTRA_RESULT_NAMES, results.map { it.serviceName }.toTypedArray())
+            putExtra(HealReceiver.EXTRA_RESULT_PASSED, results.map { it.passed }.toIntArray())
+            putExtra(HealReceiver.EXTRA_RESULT_TOTAL, results.map { it.total }.toIntArray())
+        })
+    }
+
+    private fun reportNetwork(profile: String) {
+        context.sendBroadcast(Intent(context, HealReceiver::class.java).apply {
+            action = HealReceiver.ACTION_NETWORK
+            putExtra(HealReceiver.EXTRA_NETWORK, profile)
+        })
     }
 
     private fun report(command: String, failing: List<String>) {

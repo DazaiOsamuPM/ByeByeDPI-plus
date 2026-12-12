@@ -78,7 +78,7 @@ class StrategyResultAdapter(
                 holder.progressBar.isIndeterminate = false
                 holder.progressBar.max = strategy.totalRequests
                 holder.progressBar.progress = strategy.successCount
-                holder.progressTextView.text = "${strategy.successCount}/${strategy.totalRequests}"
+                holder.progressTextView.text = progressText(strategy)
             }
         } else {
             holder.progressLayout.visibility = View.GONE
@@ -127,7 +127,7 @@ class StrategyResultAdapter(
                     holder.progressBar.isIndeterminate = false
                     holder.progressBar.max = strategy.totalRequests
                     holder.progressBar.progress = strategy.successCount
-                    holder.progressTextView.text = "${strategy.successCount}/${strategy.totalRequests}"
+                    holder.progressTextView.text = progressText(strategy)
                 }
             }
 
@@ -142,6 +142,11 @@ class StrategyResultAdapter(
                 }
             }
         }
+    }
+
+    private fun progressText(strategy: StrategyResult): String {
+        val counts = "${strategy.successCount}/${strategy.totalRequests}"
+        return if (strategy.skipped) context.getString(R.string.test_strategy_skipped, counts) else counts
     }
 
     override fun getItemCount(): Int {
@@ -165,6 +170,7 @@ class StrategyResultAdapter(
         strategies.clear()
 
         val sorted = newStrategies.sortedWith(compareByDescending<StrategyResult> { it.isCompleted }
+            .thenBy { it.skipped }
             .thenByDescending { it.successPercentage }
             .thenByDescending { it.successCount })
 
