@@ -1,77 +1,121 @@
 <div align="center">
-  <p>
-    <img src="https://github.com/romanvht/ByeDPIAndroid/raw/master/.github/images/app.svg" alt="Логотип ByeDPI" width="200" />
-  </p>
-  <h1>ByeByeDPI Android</h1>
+  <p><img src=".github/images/app.svg" alt="ByeByeDPI+ logo" width="200" /></p>
+  <h1>ByeByeDPI+</h1>
+  <p>An independent fork of <a href="https://github.com/romanvht/ByeByeDPI">ByeByeDPI</a> with per-service strategies, self-healing and QUIC blocking</p>
   <p>
     <a href="README.md">Русский</a> |
     English |
     <a href="README-tr.md">Türkçe</a>
   </p>
   <p>
-    <a href="https://github.com/romanvht/ByeByeDPI/releases/latest"><img src="https://img.shields.io/github/v/release/romanvht/ByeByeDPI" alt="Latest Release" /></a>
-    <a href="https://github.com/romanvht/ByeByeDPI/releases"><img src="https://img.shields.io/github/downloads/romanvht/ByeByeDPI/total" alt="Downloads" /></a>
-    <a href="https://github.com/romanvht/ByeByeDPI/blob/master/LICENSE"><img src="https://img.shields.io/github/license/romanvht/ByeByeDPI" alt="License" /></a>
-    <a href="https://github.com/romanvht/ByeByeDPI"><img src="https://img.shields.io/github/languages/code-size/romanvht/ByeByeDPI" alt="GitHub code size in bytes"/></a>
+    <a href="https://github.com/DazaiOsamuPM/ByeByeDPI-plus/releases/latest"><img src="https://img.shields.io/github/v/release/DazaiOsamuPM/ByeByeDPI-plus" alt="Latest release" /></a>
+    <a href="https://github.com/DazaiOsamuPM/ByeByeDPI-plus/releases"><img src="https://img.shields.io/github/downloads/DazaiOsamuPM/ByeByeDPI-plus/total" alt="Downloads" /></a>
+    <a href="https://github.com/DazaiOsamuPM/ByeByeDPI-plus/blob/master/LICENSE"><img src="https://img.shields.io/github/license/DazaiOsamuPM/ByeByeDPI-plus" alt="License" /></a>
+    <a href="https://github.com/DazaiOsamuPM/ByeByeDPI-plus"><img src="https://img.shields.io/github/languages/code-size/DazaiOsamuPM/ByeByeDPI-plus" alt="Repository code size" /></a>
   </p>
+  <p><a href="https://github.com/DazaiOsamuPM/ByeByeDPI-plus/releases/latest">Download APK</a> · <a href="https://github.com/DazaiOsamuPM/ByeByeDPI-plus/actions">Builds</a></p>
 </div>
 
-An Android application that runs ByeDPI locally and redirects all traffic through it.
+ByeByeDPI+ runs the [ByeDPI](https://github.com/hufrea/byedpi) engine locally and redirects device traffic through it. It retains the original VPN/Proxy modes, app filtering, command lists, autostart and settings import/export, while adding service-level automation and diagnostics.
 
-For stable operation, you may need to adjust the settings. More information about the available options can be found in the [ByeDPI documentation](https://github.com/hufrea/byedpi/blob/main/README.md).
+> This is an independent fork, not affiliated with the authors of ByeByeDPI or ByeDPI. It can be installed alongside the original under the package name `io.github.romanvht.byedpi.plus`, but Android allows only one VPN at a time.
 
-This application is not a VPN. It uses Android’s VPN mode to redirect traffic, but it does not send any data to a remote server. It does not encrypt your traffic or hide your IP address.
+## Original / Plus
 
-The application has only one official website:
-https://byebyedpi.xyz
+| Capability | ByeByeDPI | ByeByeDPI+ |
+|---|---|---|
+| Local ByeDPI engine, VPN and Proxy modes | Yes | Yes |
+| Command lists and app filtering | Yes | Yes |
+| A separate ranked strategy for each enabled service | No | Yes |
+| Periodic checks, automatic switching and post-switch verification | No | Yes |
+| Separate Wi-Fi and mobile-network plans | No | Yes |
+| Local diagnostics journal and sanitized export | No | Yes |
+| Selective QUIC blocking and TCP-fallback statistics | No | Yes |
 
----
+## Plus features
 
-### Features
+### Per-service strategies
 
-* Automatically starts the service when the device boots
-* Saves command-line parameter lists
-* Improved compatibility with Android TV/BOX devices
-* Per-app split tunneling
-* Settings import and export
+Run **Strategy test** with the required domain lists enabled, then choose **Per service** in the menu. ByeByeDPI+ ranks candidates independently for every service and selects a common fallback for other sites. It composes one ByeDPI command, limits each service group to its own domains and merges compatible groups.
 
-### Usage
+### Self-healing and network profiles
 
-* Enable the corresponding option in the settings to use automatic startup.
-* It is recommended to connect to the VPN once in order to accept the permission request.
-* After that, the application will automatically start the service when the device boots, depending on the selected mode: VPN or Proxy.
-* Comprehensive community guide: [ByeByeDPI-Manual](https://byebyedpi.xyz)
+When a service fails two consecutive checks while Android reports a working network, the app selects its next ranked candidate and restarts the engine. It immediately checks the replacement through the same local proxy and rolls it back if it performs worse or fails completely. A rollback pauses further automatic switching for that service until a reset or a new test, preventing a loop between two broken candidates.
 
-### Building
+Results are stored separately for **Wi-Fi**, **mobile** and **other** transport types. Changing the transport activates the saved profile or requests a new strategy test. No SSID or network name is collected.
 
-1. Clone the repository with its submodules:
+### Plus status and diagnostics
+
+Open **Plus status** from the main menu or the per-service strategy settings. For every service it shows:
+
+* the active command, score and number of remaining candidates;
+* the time and result of the last check;
+* the last switch time and reason, including a verification rollback;
+* whether automatic switching is paused.
+
+Available actions are **Check now**, **Restore previous strategy** and **Reset self-healing**. The local journal stores up to 500 check, switch, rollback and network events. Its sanitized export is limited to 200 events and excludes the device model, IP addresses, SSID, selected app list, strategy commands and canary URLs. Custom service identifiers are reduced to `custom`.
+
+### QUIC blocking and statistics
+
+Many apps use QUIC over UDP/443, while ByeDPI strategies operate on TCP. **Settings → ByeByeDPI+ → QUIC blocking** can drop QUIC for selected domain lists or all UDP/443 traffic so apps can retry over TCP.
+
+Domains are learned from decrypted QUIC Initial packets (v1 and v2) and plain DNS responses. Plus status shows blocked datagram totals and per-service counters. A TCP fallback is counted only after an actual TCP/443 connection to the same normalized address within 30 seconds of a block—not merely because a health check passed. Addresses and packet payloads are never persisted or included in diagnostics exports.
+
+## Important limitations
+
+* This is not a conventional VPN. Android's VPN mode is used for traffic redirection; traffic is not encrypted and your IP address is not hidden.
+* Strategies are provider- and network-specific. No single configuration works everywhere.
+* Private DNS (DoT) and DNS over HTTPS prevent learning from plain DNS; SNI-based QUIC detection still works.
+* Self-healing is disabled when the active command no longer matches the saved plan.
+* On Android 12+, background restart in Proxy mode may require battery optimization to be disabled. VPN mode normally does not have this restriction.
+* A full strategy test temporarily interrupts the connection.
+
+The upstream community guide is available at [ByeByeDPI-Manual](https://byebyedpi.xyz). It describes the original application; Plus-specific options are documented here.
+
+## Building
+
+1. Clone this repository and all submodules:
 
 ```bash
-git clone --recurse-submodules
+git clone --recurse-submodules https://github.com/DazaiOsamuPM/ByeByeDPI-plus.git
+cd ByeByeDPI-plus
 ```
 
-2. Run the build script from the repository root:
+2. Build the APK:
 
 ```bash
 ./gradlew assembleRelease
 ```
 
-3. The APK will be located in:
-   `app/build/outputs/apk/release/`
+3. APK files are written to `app/build/outputs/apk/release/`.
 
-> Note: hev_socks5_tunnel cannot be built on Windows. You will need to use WSL.
+Run the JVM and native tests with:
 
-### Signing Certificate Hash
+```bash
+./gradlew testDebugUnitTest
+sh tests/run_native_tests.sh
+```
+
+> On Windows, build inside WSL: `hev-socks5-tunnel` does not build natively on Windows.
+
+Changes to the bundled ByeDPI engine are listed in [`app/src/main/cpp/byedpi/PATCHES.md`](app/src/main/cpp/byedpi/PATCHES.md).
+
+## ByeByeDPI+ release signing certificate
 
 SHA-256:
-`77:45:10:75:AC:EA:40:64:06:47:5D:74:D4:59:88:3A:49:A6:40:51:FA:F3:2E:42:F7:18:F3:F9:77:7A:8D:FB`
+`19:62:40:6A:1E:6F:C1:3C:CC:21:31:88:7B:85:D0:2A:88:C1:30:12:EB:72:19:FD:2F:E5:A6:3D:5F:64:0A:2E`
 
-### Dependencies
+This fingerprint belongs to ByeByeDPI+ and differs from the original application's certificate.
+
+## Dependencies
 
 * [ByeDPI](https://github.com/hufrea/byedpi)
 * [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel)
 
-### Acknowledgements
+## Acknowledgements
 
+* [romanvht](https://github.com/romanvht) — for [ByeByeDPI](https://github.com/romanvht/ByeByeDPI), the base of this fork
 * [hufrea](https://github.com/hufrea) — for [ByeDPI](https://github.com/hufrea/byedpi)
-* [dovecoteescapee](https://github.com/dovecoteescapee) — for the original implementation of [ByeDPIAndroid](https://github.com/dovecoteescapee/ByeDPIAndroid)
+* [dovecoteescapee](https://github.com/dovecoteescapee) — for the original [ByeDPIAndroid](https://github.com/dovecoteescapee/ByeDPIAndroid) implementation
+
+ByeByeDPI+ is licensed under GPLv3, like ByeByeDPI. The ByeDPI engine is MIT-licensed.
