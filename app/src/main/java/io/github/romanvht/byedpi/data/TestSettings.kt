@@ -9,4 +9,7 @@ data class TestSettings(
     val requestsCount: Int,
     val requestTimeout: Long,
     val requestLimit: Int,
+    /** Sites of the screening stage of the quick test, empty when the quick test is off */
+    val sample: List<String> = emptyList(),
+    val finalists: Int = 0,
 )

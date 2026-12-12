@@ -80,39 +80,7 @@ object ServicePlanStore {
         }
     }
 
-    /** Gson ignores Kotlin nullability, rebuild the plan with safe values. */
-    @Suppress("USELESS_ELVIS", "SENSELESS_COMPARISON", "UNNECESSARY_SAFE_CALL")
-    private fun sanitize(plan: ServicePlan?): ServicePlan? {
-        if (plan == null) return null
-        val command = plan.command ?: return null
-        if (command.isBlank()) return null
-        val services = (plan.services ?: emptyList()).filter { it != null }.map { service ->
-            ServiceChoice(
-                id = service.id ?: "",
-                name = service.name ?: "",
-                filterDomains = (service.filterDomains ?: emptyList()).filterNotNull(),
-                canaries = (service.canaries ?: emptyList()).filterNotNull(),
-                candidates = (service.candidates ?: emptyList()).filterNotNull(),
-                scores = (service.scores ?: emptyList()).filterNotNull(),
-                current = service.current.coerceIn(0, (service.candidates?.lastIndex ?: 0).coerceAtLeast(0)),
-                previousCurrent = service.previousCurrent,
-                lastCheckAt = service.lastCheckAt,
-                lastCheckPassed = service.lastCheckPassed,
-                lastCheckTotal = service.lastCheckTotal,
-                lastSwitchAt = service.lastSwitchAt,
-                lastSwitchReason = service.lastSwitchReason ?: "",
-                switchingPaused = service.switchingPaused,
-            )
-        }
-        return ServicePlan(
-            services = services,
-            fallbackCandidates = (plan.fallbackCandidates ?: emptyList()).filterNotNull(),
-            fallbackScores = (plan.fallbackScores ?: emptyList()).filterNotNull(),
-            fallbackCurrent = plan.fallbackCurrent,
-            command = command,
-            createdAt = plan.createdAt,
-            healHistory = (plan.healHistory ?: mutableListOf()).filterNotNull().toMutableList(),
-            networkProfile = safeProfile(plan.networkProfile),
-        )
+    private fun sanitize(plan: ServicePlan?): ServicePlan? = PlanCodec.sanitize(plan)?.also {
+        it.networkProfile = safeProfile(it.networkProfile)
     }
 }

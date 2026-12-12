@@ -2,6 +2,22 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <SwitchPreference
+        android:key="byedpi_proxytest_quick"
+        android:title="@string/test_quick_title"
+        android:summary="@string/test_quick_summary"
+        android:defaultValue="false"
+        app:iconSpaceReserved="false" />
+
+    <EditTextPreference
+        android:key="byedpi_proxytest_quick_finalists"
+        android:title="@string/test_quick_finalists"
+        android:inputType="number"
+        android:defaultValue="10"
+        android:dependency="byedpi_proxytest_quick"
+        app:useSimpleSummaryProvider="true"
+        app:iconSpaceReserved="false" />
+
     <EditTextPreference
         android:key="byedpi_proxytest_delay"
         android:title="@string/test_delay"
@@ -52,6 +68,19 @@
     <SwitchPreference
         android:key="byedpi_proxytest_usercommands"
         android:title="@string/test_settings_usercommands"
+        app:iconSpaceReserved="false" />
+
+    <EditTextPreference
+        android:key="byedpi_proxytest_list_url"
+        android:title="@string/test_list_url_title"
+        android:dialogMessage="@string/test_list_url_dialog"
+        android:inputType="textUri"
+        app:useSimpleSummaryProvider="true"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:key="byedpi_proxytest_list_update"
+        android:title="@string/test_list_update_title"
         app:iconSpaceReserved="false" />
 
     <EditTextPreference

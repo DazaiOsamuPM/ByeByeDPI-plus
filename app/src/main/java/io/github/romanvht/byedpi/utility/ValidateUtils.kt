@@ -20,6 +20,12 @@ fun checkIp(ip: String): Boolean {
     }
 }
 
+/** True for addresses reachable only from this device: the SOCKS proxy has no authentication */
+fun isLoopbackAddress(ip: String): Boolean {
+    val address = ip.trim().removeSurrounding("[", "]").lowercase()
+    return address.startsWith("127.") || address == "::1" || address == "0:0:0:0:0:0:0:1" || address == "localhost"
+}
+
 fun checkNotLocalIp(ip: String): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         InetAddresses.isNumericAddress(ip) && InetAddresses.parseNumericAddress(ip).let {

@@ -1,5 +1,6 @@
 package io.github.romanvht.byedpi.activities
 
+import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -15,9 +16,12 @@ import io.github.romanvht.byedpi.data.ServicePlan
 import io.github.romanvht.byedpi.databinding.ActivityPlusStatusBinding
 import io.github.romanvht.byedpi.plus.DiagnosticJournal
 import io.github.romanvht.byedpi.plus.NetworkProfiles
+import io.github.romanvht.byedpi.plus.PlanCodec
 import io.github.romanvht.byedpi.plus.QuicStatsStore
 import io.github.romanvht.byedpi.plus.SelfHealing
 import io.github.romanvht.byedpi.plus.ServicePlanStore
+import io.github.romanvht.byedpi.plus.ServicePlanText
+import io.github.romanvht.byedpi.utility.ClipboardUtils
 import io.github.romanvht.byedpi.utility.getCmdArgs
 import io.github.romanvht.byedpi.utility.getCmdEnable
 import io.github.romanvht.byedpi.utility.getPreferences
@@ -74,6 +78,8 @@ class PlusStatusActivity : BaseActivity() {
             exportRegister.launch("byedpi-plus-diagnostics-$stamp.txt")
         }
         binding.clearJournalButton.setOnClickListener { confirmClearJournal() }
+        binding.sharePlanButton.setOnClickListener { sharePlan() }
+        binding.importPlanButton.setOnClickListener { importPlan() }
         updateButtons()
     }
 
@@ -154,6 +160,7 @@ class PlusStatusActivity : BaseActivity() {
                     append('\n').append(getString(R.string.plus_switch_reason, switchReason(service.lastSwitchReason)))
                 }
                 if (service.switchingPaused) append('\n').append(getString(R.string.plus_switching_paused))
+                if (service.id in plan.droppedServices) append('\n').append(getString(R.string.plus_service_dropped))
             }
             container.addView(bodyText(details).apply { setTextIsSelectable(true) })
             binding.servicesContainer.addView(container)
@@ -236,6 +243,46 @@ class PlusStatusActivity : BaseActivity() {
         binding.checkNowButton.isEnabled = !busy && hasActivePlan
         binding.rollbackButton.isEnabled = !busy && hasActivePlan && hasPrevious
         binding.resetButton.isEnabled = !busy && hasActivePlan
+        binding.sharePlanButton.isEnabled = !busy && currentPlan != null
+        binding.importPlanButton.isEnabled = !busy
+    }
+
+    /** Shares strategies and domains of the plan as text, without check history */
+    private fun sharePlan() {
+        val plan = currentPlan ?: return
+        val text = PlanCodec.encode(plan)
+        val intent = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, getString(R.string.plan_title))
+            .putExtra(Intent.EXTRA_TEXT, text)
+        try {
+            startActivity(Intent.createChooser(intent, getString(R.string.plan_share)))
+        } catch (_: Exception) {
+            ClipboardUtils.copy(this, text, "byedpi_plus_plan")
+        }
+    }
+
+    /** Reads a shared plan from the clipboard and applies it after confirmation */
+    private fun importPlan() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        val plan = text?.let { PlanCodec.decode(it) }
+        if (plan == null) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.plan_import)
+                .setMessage(R.string.plan_import_invalid)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.plan_import_confirm)
+            .setMessage(ServicePlanText.describe(this, plan))
+            .setPositiveButton(R.string.plan_apply) { _, _ ->
+                runAction({ SelfHealing.importPlan(applicationContext, plan) }) { getString(R.string.plan_import_done) }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun confirmReset() {
@@ -321,6 +368,7 @@ class PlusStatusActivity : BaseActivity() {
             "network" -> R.string.plus_event_network
             "retest" -> R.string.plus_event_retest
             "self_heal" -> R.string.plus_event_self_heal
+            "import" -> R.string.plus_event_import
             else -> return type
         }
         return getString(label)

@@ -20,7 +20,7 @@ object QuicBlock {
         return DomainListUtils.getLists(context)
             .filter { it.id in selected }
             .flatMap { it.domains }
-            .mapNotNull { StrategyComposer.registrableDomain(it) }
+            .mapNotNull { StrategyComposer.filterDomain(it) }
             .distinct()
     }
 
@@ -30,7 +30,7 @@ object QuicBlock {
         val selected = prefs.getStringSet(PREF_LISTS, emptySet()).orEmpty()
         if (selected.isEmpty()) return emptyList()
         return DomainListUtils.getLists(context).filter { it.id in selected }.mapNotNull { list ->
-            val domains = list.domains.mapNotNull { StrategyComposer.registrableDomain(it) }.distinct()
+            val domains = list.domains.mapNotNull { StrategyComposer.filterDomain(it) }.distinct()
             if (domains.isEmpty()) null else QuicServiceConfig(list.id, list.name, domains)
         }.take(64)
     }

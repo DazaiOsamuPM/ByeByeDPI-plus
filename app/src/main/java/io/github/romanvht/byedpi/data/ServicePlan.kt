@@ -40,6 +40,8 @@ data class ServicePlan(
     val createdAt: Long = 0L,
     val healHistory: MutableList<Long> = mutableListOf(),
     var networkProfile: String = "unknown",
+    /** Services whose block did not fit into the byedpi group limit and use the fallback strategy */
+    var droppedServices: List<String> = emptyList(),
 ) {
     val fallbackCommand: String?
         get() = fallbackCandidates.getOrNull(fallbackCurrent)

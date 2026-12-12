@@ -20,6 +20,7 @@ import com.google.gson.reflect.TypeToken
 import io.github.romanvht.byedpi.R
 import io.github.romanvht.byedpi.activities.TestActivity
 import io.github.romanvht.byedpi.data.*
+import io.github.romanvht.byedpi.plus.QuickTest
 import io.github.romanvht.byedpi.plus.SelfHealing
 import io.github.romanvht.byedpi.utility.*
 import kotlinx.coroutines.*
@@ -102,6 +103,7 @@ class TestService : Service() {
             withContext(Dispatchers.Main.immediate) {
                 if (mutableState.compareAndSet(previous, loaded)) {
                     app.getPreferences().edit { putBoolean("is_test_running", false) }
+                    SelfHealing.recoverInterruptedRetest(app)
                 }
             }
         }
@@ -204,14 +206,51 @@ class TestService : Service() {
                     }
                 }
 
-                for ((index, strategy) in strategies.withIndex()) {
+                val fullTest = if (options.sample.isNotEmpty()) {
+                    // stage 1: screen every strategy on a small sample
+                    for ((index, strategy) in strategies.withIndex()) {
+                        ensureActive()
+                        currentStrategy = strategy
+                        strategy.totalRequests = options.sample.size
+                        publish(strategies, index + 1)
+                        val configuration = configurations[index].getOrNull()
+                        if (configuration == null ||
+                            !checkStrategy(strategy, strategies, configuration, options, options.sample, 1)) {
+                            resetStrategyResult(strategy, options.sample, 1)
+                        }
+                        publish(strategies)
+                        stopEngine()
+                        currentStrategy = null
+                        delay(options.delaySec * 500L)
+                    }
+                    val finalists = QuickTest.finalists(strategies.map { it.successCount }, options.finalists)
+                    for ((index, strategy) in strategies.withIndex()) {
+                        if (index in finalists) {
+                            strategy.successCount = 0
+                            strategy.currentProgress = 0
+                            strategy.siteResults.clear()
+                        } else {
+                            strategy.skipped = true
+                            strategy.isCompleted = true
+                        }
+                    }
+                    publish(strategies)
+                    saveResults(strategies)
+                    finalists
+                } else {
+                    strategies.indices.toList()
+                }
+
+                for (index in fullTest) {
+                    val strategy = strategies[index]
                     ensureActive()
                     currentStrategy = strategy
                     strategy.totalRequests = options.sites.size * options.requestsCount
                     publish(strategies, index + 1)
                     val configuration = configurations[index].getOrNull()
-                    if (configuration == null || !checkStrategy(strategy, strategies, configuration, options)) {
-                        resetStrategyResult(strategy, options)
+                    if (configuration == null ||
+                        !checkStrategy(strategy, strategies, configuration, options, options.sites, options.requestsCount)) {
+                        resetStrategyResult(strategy, options.sites, options.requestsCount)
                     }
                     strategy.isCompleted = true
                     publish(strategies)
@@ -231,7 +270,7 @@ class TestService : Service() {
                     mutableState.value = state.value.copy(isStopping = true)
                     settings?.let { options ->
                         currentStrategy?.takeIf { !it.isCompleted }?.let {
-                            resetStrategyResult(it, options)
+                            resetStrategyResult(it, options.sites, options.requestsCount)
                             it.isCompleted = true
                         }
                     }
@@ -274,6 +313,8 @@ class TestService : Service() {
         strategies: List<StrategyResult>,
         configuration: Configuration,
         settings: TestSettings,
+        sites: List<String>,
+        requestsCount: Int,
     ): Boolean {
         return try {
             val current = startEngine(configuration)
@@ -287,8 +328,8 @@ class TestService : Service() {
                         else -> configuration.host
                     }
                     SiteCheckUtils(host, configuration.port).checkSitesAsync(
-                        sites = settings.sites,
-                        requestsCount = settings.requestsCount,
+                        sites = sites,
+                        requestsCount = requestsCount,
                         requestTimeout = settings.requestTimeout,
                         concurrentRequests = settings.requestLimit,
                         fullLog = true,
@@ -362,15 +403,21 @@ class TestService : Service() {
         val requestTimeout = prefs.getLongStringNotNull("byedpi_proxytest_timeout", 5).coerceAtLeast(1)
         val requestLimit = prefs.getIntStringNotNull("byedpi_proxytest_limit", 20).coerceAtLeast(1)
         DomainListUtils.syncLists(this)
-        return TestSettings(DomainListUtils.getActiveDomains(this).toList(), commands, host, port,
-            delaySec, requestsCount, requestTimeout, requestLimit)
+        val sites = DomainListUtils.getActiveDomains(this).toList()
+        val finalists = prefs.getIntStringNotNull(QuickTest.PREF_FINALISTS, QuickTest.DEFAULT_FINALISTS).coerceAtLeast(1)
+        val sample = if (prefs.getBoolean(QuickTest.PREF_ENABLED, false)) {
+            QuickTest.sample(DomainListUtils.getLists(this).filter { it.isActive }.map { it.domains })
+                .takeIf { QuickTest.worthIt(commands.size, it.size, sites.size, finalists) }
+        } else null
+        return TestSettings(sites, commands, host, port,
+            delaySec, requestsCount, requestTimeout, requestLimit, sample.orEmpty(), finalists)
     }
 
-    private fun resetStrategyResult(strategy: StrategyResult, settings: TestSettings) {
+    private fun resetStrategyResult(strategy: StrategyResult, sites: List<String>, requestsCount: Int) {
         strategy.successCount = 0
         strategy.currentProgress = 0
         strategy.siteResults.clear()
-        strategy.siteResults.addAll(settings.sites.map { SiteResult(it, 0, settings.requestsCount) })
+        strategy.siteResults.addAll(sites.map { SiteResult(it, 0, requestsCount) })
     }
 
     private fun snapshot(strategies: List<StrategyResult>): List<StrategyResult> =

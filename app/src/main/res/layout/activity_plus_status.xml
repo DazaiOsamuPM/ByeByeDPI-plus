@@ -67,6 +67,20 @@
                 android:text="@string/plus_export" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/sharePlanButton"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/plan_share" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/importPlanButton"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/plan_import" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/clearJournalButton"
                 style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="match_parent"

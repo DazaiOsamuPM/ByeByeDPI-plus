@@ -32,7 +32,9 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.main_settings, rootKey)
 
-        setEditTextPreferenceListener("byedpi_proxy_ip") { checkIp(it) }
+        setEditTextPreferenceListener("byedpi_proxy_ip") { ip ->
+            checkIp(ip).also { valid -> if (valid && !isLoopbackAddress(ip)) showOpenProxyWarning() }
+        }
         setEditTestPreferenceListenerPort("byedpi_proxy_port")
         setEditTextPreferenceListener("dns_ip") { it.isBlank() || checkNotLocalIp(it) }
 
@@ -273,6 +275,15 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** A SOCKS proxy without authentication on a non-loopback address is open to the whole local network */
+    private fun showOpenProxyWarning() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.proxy_open_warning_title)
+            .setMessage(R.string.proxy_open_warning_text)
+            .setPositiveButton(android.R.string.ok, null)
             .show()
     }
 

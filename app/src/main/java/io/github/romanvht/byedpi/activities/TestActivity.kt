@@ -25,7 +25,11 @@ import io.github.romanvht.byedpi.data.Mode
 import io.github.romanvht.byedpi.data.StrategyResult
 import io.github.romanvht.byedpi.data.TestState
 import io.github.romanvht.byedpi.data.ServicePlan
+import io.github.romanvht.byedpi.plus.BlockDiagnostics
+import io.github.romanvht.byedpi.plus.BlockDiagnosticsText
+import io.github.romanvht.byedpi.plus.QuickTest
 import io.github.romanvht.byedpi.plus.SelfHealing
+import io.github.romanvht.byedpi.utility.DomainListUtils
 import io.github.romanvht.byedpi.plus.ServicePlanText
 import androidx.appcompat.app.AlertDialog
 import io.github.romanvht.byedpi.services.ServiceManager
@@ -35,6 +39,7 @@ import io.github.romanvht.byedpi.utility.HistoryUtils
 import io.github.romanvht.byedpi.utility.getPreferences
 import io.github.romanvht.byedpi.utility.mode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -128,6 +133,10 @@ class TestActivity : BaseActivity() {
                 copyLog()
                 true
             }
+            R.id.action_diagnose -> {
+                runDiagnostics()
+                true
+            }
             R.id.action_settings -> {
                 if (!isTesting) {
                     val intent = Intent(this, TestSettingsActivity::class.java)
@@ -176,6 +185,7 @@ class TestActivity : BaseActivity() {
                     strategy.totalRequests = value.totalRequests
                     strategy.currentProgress = value.currentProgress
                     strategy.isCompleted = value.isCompleted
+                    strategy.skipped = value.skipped
                     strategy.siteResults.clear()
                     strategy.siteResults.addAll(value.siteResults)
                     if (!reorder) strategyAdapter.updateStrategy(strategy)
@@ -244,8 +254,51 @@ class TestActivity : BaseActivity() {
         }
     }
 
+    private fun runDiagnostics() {
+        if (isTesting) {
+            Toast.makeText(this, R.string.test_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            val sites = withContext(Dispatchers.IO) {
+                QuickTest.sample(DomainListUtils.getLists(applicationContext).filter { it.isActive }.map { it.domains })
+            }
+            if (sites.isEmpty()) {
+                Toast.makeText(this@TestActivity, R.string.diag_empty, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val total = minOf(sites.size, BlockDiagnostics.MAX_SITES)
+            val job = coroutineContext[Job]
+            val progress = AlertDialog.Builder(this@TestActivity)
+                .setTitle(R.string.diag_title)
+                .setMessage(getString(R.string.diag_running, 0, total))
+                .setCancelable(false)
+                .setNegativeButton(android.R.string.cancel) { _, _ -> job?.cancel() }
+                .show()
+            try {
+                val reports = BlockDiagnostics.run(sites) { done, count ->
+                    withContext(Dispatchers.Main) { progress.setMessage(getString(R.string.diag_running, done, count)) }
+                }
+                progress.dismiss()
+                val text = BlockDiagnosticsText.describe(this@TestActivity, reports)
+                AlertDialog.Builder(this@TestActivity)
+                    .setTitle(R.string.diag_title)
+                    .setMessage(text)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .setNeutralButton(R.string.diag_copy) { _, _ ->
+                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("diagnostics", text))
+                        Toast.makeText(this@TestActivity, R.string.toast_copied, Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            } finally {
+                if (progress.isShowing) progress.dismiss()
+            }
+        }
+    }
+
     private fun copyLog() {
-        val completeStrategies = strategies.filter { it.isCompleted }
+        val completeStrategies = strategies.filter { it.isCompleted && !it.skipped }
 
         if (completeStrategies.isEmpty()) {
             Toast.makeText(this, R.string.toast_copied, Toast.LENGTH_SHORT).show()

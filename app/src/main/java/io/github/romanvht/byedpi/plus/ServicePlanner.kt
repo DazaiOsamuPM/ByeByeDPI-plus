@@ -38,7 +38,8 @@ object ServicePlanner {
         now: Long = System.currentTimeMillis(),
     ): ServicePlan? {
         val tested = results
-            .filter { it.siteResults.isNotEmpty() && it.command.isNotBlank() }
+            // strategies screened out by the quick test have results for a small sample only
+            .filter { !it.skipped && it.siteResults.isNotEmpty() && it.command.isNotBlank() }
             .distinctBy { it.command.trim() }
         if (tested.isEmpty()) return null
         val overallScores = tested.associate { it.command to overall(it) }
@@ -57,7 +58,7 @@ object ServicePlanner {
         val choices = services.mapNotNull { service ->
             val sites = service.domains.map { key(it) }.filter { it.isNotEmpty() }.toSet()
             if (sites.isEmpty()) return@mapNotNull null
-            val filter = sites.mapNotNull { StrategyComposer.registrableDomain(it) }.distinct()
+            val filter = sites.mapNotNull { StrategyComposer.filterDomain(it) }.distinct()
             if (filter.isEmpty()) return@mapNotNull null
 
             val ranked = tested.mapNotNull { result ->

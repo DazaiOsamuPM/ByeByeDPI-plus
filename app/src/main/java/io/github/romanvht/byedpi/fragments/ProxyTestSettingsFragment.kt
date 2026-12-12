@@ -2,9 +2,18 @@ package io.github.romanvht.byedpi.fragments
 
 import android.content.SharedPreferences
 import android.os.Bundle
+import android.text.format.DateUtils
+import android.widget.Toast
+import androidx.core.content.edit
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.*
 import io.github.romanvht.byedpi.R
+import io.github.romanvht.byedpi.plus.StrategySubscription
 import io.github.romanvht.byedpi.utility.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ProxyTestSettingsFragment : PreferenceFragmentCompat() {
 
@@ -28,7 +37,56 @@ class ProxyTestSettingsFragment : PreferenceFragmentCompat() {
 
         setEditTestPreferenceListenerDomain("byedpi_proxytest_sni")
 
+        findPreferenceNotNull<EditTextPreference>(StrategySubscription.PREF_URL)
+            .setOnPreferenceChangeListener { _, value ->
+                val url = (value as String).trim()
+                (url.isEmpty() || StrategySubscription.isValidUrl(url)).also { valid ->
+                    if (!valid) Toast.makeText(requireContext(), R.string.test_list_url_invalid, Toast.LENGTH_SHORT).show()
+                }
+            }
+        findPreferenceNotNull<Preference>("byedpi_proxytest_list_update")
+            .setOnPreferenceClickListener {
+                updateStrategyList()
+                true
+            }
+
         updatePreferences()
+    }
+
+    private var updatingList = false
+
+    /** Downloads the strategy list and makes it the user list of the strategy test */
+    private fun updateStrategyList() {
+        val prefs = sharedPreferences ?: return
+        val url = prefs.getString(StrategySubscription.PREF_URL, null)?.trim().orEmpty()
+        if (!StrategySubscription.isValidUrl(url)) {
+            Toast.makeText(requireContext(), R.string.test_list_url_invalid, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (updatingList) return
+        updatingList = true
+        Toast.makeText(requireContext(), R.string.test_list_updating, Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            try {
+                val strategies = withContext(Dispatchers.IO) { StrategySubscription.download(url) }
+                prefs.edit {
+                    putString("byedpi_proxytest_commands", strategies.joinToString("\n"))
+                    putBoolean("byedpi_proxytest_usercommands", true)
+                    putLong(StrategySubscription.PREF_UPDATED, System.currentTimeMillis())
+                }
+                findPreference<EditTextPreference>("byedpi_proxytest_commands")?.text = strategies.joinToString("\n")
+                findPreference<SwitchPreference>("byedpi_proxytest_usercommands")?.isChecked = true
+                Toast.makeText(requireContext(), getString(R.string.test_list_updated, strategies.size), Toast.LENGTH_LONG).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val reason = e.message ?: e.javaClass.simpleName
+                context?.let { Toast.makeText(it, getString(R.string.test_list_update_failed, reason), Toast.LENGTH_LONG).show() }
+            } finally {
+                updatingList = false
+                if (isAdded) updatePreferences()
+            }
+        }
     }
 
     override fun onResume() {
@@ -55,6 +113,13 @@ class ProxyTestSettingsFragment : PreferenceFragmentCompat() {
         }
 
         textUserCommands.isEnabled = switchUserCommands.isChecked
+
+        val updated = sharedPreferences?.getLong(StrategySubscription.PREF_UPDATED, 0L) ?: 0L
+        findPreferenceNotNull<Preference>("byedpi_proxytest_list_update").summary = if (updated > 0) {
+            getString(R.string.test_list_last_update, DateUtils.getRelativeTimeSpanString(updated))
+        } else {
+            getString(R.string.test_list_update_summary)
+        }
     }
 
     private fun setupNumberSummary(key: String, descriptionResId: Int) {

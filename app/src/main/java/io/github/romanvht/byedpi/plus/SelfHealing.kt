@@ -83,7 +83,55 @@ object SelfHealing {
             Log.e(TAG, "Self-healing task failed", error)
         }
     )
-    private var retestRequest: RetestRequest? = null
+    private const val PREF_RETEST_MODE = "plus_retest_mode"
+    private const val PREF_RETEST_COMMAND = "plus_retest_command"
+    private const val PREF_RETEST_NETWORK = "plus_retest_network"
+    private const val PREF_RETEST_DOMAINS = "plus_retest_domains"
+
+    /** Kept in preferences, so a retest killed together with the process is still reported later. */
+    private fun loadRetestRequest(context: Context): RetestRequest? {
+        val prefs = context.getPreferences()
+        val mode = prefs.getString(PREF_RETEST_MODE, null)
+            ?.let { name -> Mode.entries.firstOrNull { it.name == name } } ?: return null
+        return RetestRequest(
+            mode = mode,
+            command = prefs.getString(PREF_RETEST_COMMAND, null) ?: "",
+            networkProfile = prefs.getString(PREF_RETEST_NETWORK, null) ?: NetworkProfiles.UNKNOWN,
+            domainsSignature = prefs.getInt(PREF_RETEST_DOMAINS, 0),
+        )
+    }
+
+    private fun saveRetestRequest(context: Context, request: RetestRequest?) {
+        context.getPreferences().edit(commit = true) {
+            if (request == null) {
+                remove(PREF_RETEST_MODE)
+                remove(PREF_RETEST_COMMAND)
+                remove(PREF_RETEST_NETWORK)
+                remove(PREF_RETEST_DOMAINS)
+            } else {
+                putString(PREF_RETEST_MODE, request.mode.name)
+                putString(PREF_RETEST_COMMAND, request.command)
+                putString(PREF_RETEST_NETWORK, request.networkProfile)
+                putInt(PREF_RETEST_DOMAINS, request.domainsSignature)
+            }
+        }
+    }
+
+    /** Takes the pending automatic retest request, if any. */
+    private fun takeRetestRequest(context: Context): RetestRequest? =
+        loadRetestRequest(context)?.also { saveRetestRequest(context, null) }
+
+    /**
+     * Reports an automatic retest that ended together with the app process (no test is running,
+     * but its request is still stored). Safe to call on every app start.
+     */
+    fun recoverInterruptedRetest(context: Context) {
+        if (TestService.isRunning) return
+        val app = context.applicationContext
+        val request = takeRetestRequest(app) ?: return
+        profileRetest = null
+        notify(app, app.getString(R.string.heal_retest_interrupted), retest = true, startMode = request.mode)
+    }
     private var profileRetest: Pair<String, Long>? = null
 
     /** Builds a plan for the active domain lists out of strategy test results. */
@@ -188,6 +236,20 @@ object SelfHealing {
             ServicePlanner.reset(plan)
             savePlan(app, plan)
             DiagnosticJournal.record(app, "reset", network = plan.networkProfile, outcome = "best_strategies")
+        }
+        restartAfterAction(app, plan.services.size)
+    }
+
+    /** Applies a plan shared from another device as the plan of the current network. */
+    suspend fun importPlan(context: Context, plan: ServicePlan): ActionOutcome = mutex.withLock {
+        val app = context.applicationContext
+        if (TestService.isRunning) return@withLock ActionOutcome(ActionStatus.BUSY)
+        withContext(Dispatchers.IO) {
+            plan.networkProfile = NetworkProfiles.current(app)
+            plan.healHistory.clear()
+            savePlan(app, plan)
+            HistoryUtils(app).addCommand(plan.command)
+            DiagnosticJournal.record(app, "import", network = plan.networkProfile, outcome = "plan_applied")
         }
         restartAfterAction(app, plan.services.size)
     }
@@ -452,9 +514,9 @@ object SelfHealing {
             networkProfile = NetworkProfiles.current(app),
             domainsSignature = domainsSignature(app),
         )
-        retestRequest = request
+        saveRetestRequest(app, request)
         if (!TestService.start(app, autoApply = true)) {
-            if (retestRequest == request) retestRequest = null
+            if (loadRetestRequest(app) == request) saveRetestRequest(app, null)
             profileRetest = null
             notify(app, app.getString(R.string.heal_retest_start_failed), retest = false)
         }
@@ -462,8 +524,7 @@ object SelfHealing {
 
     fun onRetestInterrupted(context: Context) {
         val app = context.applicationContext
-        val request = retestRequest ?: return
-        retestRequest = null
+        val request = takeRetestRequest(app) ?: return
         profileRetest = null
         notify(app, app.getString(R.string.heal_retest_interrupted), retest = true, startMode = request.mode)
     }
@@ -471,8 +532,7 @@ object SelfHealing {
     /** Called by TestService after a test started with autoApply has completed. */
     fun onRetestFinished(context: Context, results: List<StrategyResult>) {
         val app = context.applicationContext
-        val request = retestRequest ?: return
-        retestRequest = null
+        val request = takeRetestRequest(app) ?: return
         profileRetest = null
         val mode = request.mode
         scope.launch {
