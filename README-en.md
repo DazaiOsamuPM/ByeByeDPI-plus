@@ -31,6 +31,8 @@ ByeByeDPI+ runs the [ByeDPI](https://github.com/hufrea/byedpi) engine locally an
 | Separate Wi-Fi and mobile-network plans | No | Yes |
 | Local diagnostics journal and sanitized export | No | Yes |
 | Selective QUIC blocking and TCP-fallback statistics | No | Yes |
+| Quick two-stage test and blocking diagnostics | No | Yes |
+| Strategy list subscription and plan sharing | No | Yes |
 
 ## Plus features
 
@@ -54,6 +56,32 @@ Open **Plus status** from the main menu or the per-service strategy settings. Fo
 * whether automatic switching is paused.
 
 Available actions are **Check now**, **Restore previous strategy** and **Reset self-healing**. The local journal stores up to 500 check, switch, rollback and network events. Its sanitized export is limited to 200 events and excludes the device model, IP addresses, SSID, selected app list, strategy commands and canary URLs. Custom service identifiers are reduced to `custom`.
+
+### Quick test
+
+**Strategy test → Settings → Quick test** first screens all strategies on a few sites of every enabled list, then runs the
+full test only for the best ones (10 by default). Screened-out strategies are marked in the results and are not used in the
+per-service plan.
+
+### Blocking diagnostics
+
+**Strategy test → menu → Blocking diagnostics** checks sites of the enabled lists directly, without the bypass: it compares
+the ISP DNS answer with DNS-over-HTTPS and tries a TCP connection, a TLS handshake with the site name (SNI) and reading the
+response. The report shows the blocking type for every site (DNS spoofing, SNI reset or drop, a freeze after ~16 KB, IP
+blocking) and what to do about it.
+
+### Strategy list link and plan sharing
+
+The test settings accept an https link to a text file with strategies (one byedpi command per line) that can be updated with
+one tap; options the app manages itself (address, port, daemon mode) are rejected. On the Plus status screen the per-service
+plan can be shared and imported from the clipboard. The shared text holds strategies and domains only, without check history
+or network details, and the command is composed again on import.
+
+### Accurate domain filters
+
+`-H` and `--quic-block` filters use punycode like SNI does, so internationalized domains work. Shared platforms
+(`googleapis.com`, `github.io`, CDNs) keep the full host name, so a service strategy does not capture unrelated sites.
+When a service block does not fit into the byedpi group limit, the plan says so.
 
 ### QUIC blocking and statistics
 

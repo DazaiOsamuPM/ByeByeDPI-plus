@@ -31,6 +31,8 @@ ByeByeDPI+, [ByeDPI](https://github.com/hufrea/byedpi) motorunu cihazda yerel ol
 | Wi-Fi ve mobil ağ için ayrı planlar | Yok | Var |
 | Yerel tanılama günlüğü ve kişisel verilerden arındırılmış dışa aktarım | Yok | Var |
 | Seçici QUIC engelleme ve TCP'ye geçiş istatistikleri | Yok | Var |
+| Hızlı iki aşamalı test ve engelleme tanılaması | Hayır | Evet |
+| Bağlantıdan strateji listesi ve plan paylaşımı | Hayır | Evet |
 
 ## Plus özellikleri
 
@@ -54,6 +56,32 @@ Ana menüden veya hizmet bazında strateji ayarlarından **Plus durumu** ekranı
 * otomatik geçişin duraklatılıp duraklatılmadığı.
 
 **Şimdi denetle**, **Önceki stratejiyi geri yükle** ve **Öz iyileştirmeyi sıfırla** eylemleri kullanılabilir. Yerel günlük en fazla 500 denetim, geçiş, geri dönüş ve ağ olayı saklar. Arındırılmış dışa aktarım en fazla 200 olay içerir; cihaz modelini, IP adreslerini, SSID'yi, seçili uygulama listesini, strateji komutlarını ve denetim URL'lerini içermez. Özel hizmet kimlikleri `custom` olarak yazılır.
+
+### Hızlı test
+
+**Strateji testi → Ayarlar → Hızlı test** önce tüm stratejileri etkin her listenin birkaç sitesinde dener, ardından tam testi
+yalnızca en iyileri için çalıştırır (varsayılan 10). Elenen stratejiler sonuçlarda işaretlenir ve hizmet bazında planda
+kullanılmaz.
+
+### Engelleme tanılaması
+
+**Strateji testi → menü → Engelleme tanılaması** etkin listelerdeki siteleri atlatma olmadan doğrudan denetler: İSS DNS
+yanıtını DNS-over-HTTPS ile karşılaştırır, TCP bağlantısı, site adıyla (SNI) TLS el sıkışması ve yanıt okuma dener. Rapor her
+site için engelleme türünü (DNS sahteciliği, SNI ile sıfırlama veya düşürme, ~16 KB sonra donma, IP engeli) ve yapılacakları
+gösterir.
+
+### Bağlantıdan strateji listesi ve plan paylaşımı
+
+Test ayarları, stratejiler içeren bir metin dosyasına (her satırda bir byedpi komutu) https bağlantısı kabul eder ve liste tek
+dokunuşla güncellenir; uygulamanın kendi yönettiği seçenekler (adres, bağlantı noktası, arka plan modu) reddedilir. Plus durumu
+ekranında hizmet bazında plan paylaşılabilir ve panodan içe aktarılabilir. Paylaşılan metin yalnızca stratejileri ve alan
+adlarını içerir; komut içe aktarmada yeniden oluşturulur.
+
+### Doğru alan adı filtreleri
+
+`-H` ve `--quic-block` filtreleri SNI gibi punycode kullanır, böylece uluslararası alan adları çalışır. Ortak platformlarda
+(`googleapis.com`, `github.io`, CDN'ler) tam ana bilgisayar adı kullanılır. Bir hizmet bloğu byedpi grup sınırına sığmazsa plan
+bunu belirtir.
 
 ### QUIC engelleme ve istatistikleri
 
