@@ -2,7 +2,9 @@ package io.github.romanvht.byedpi.plus
 
 import io.github.romanvht.byedpi.data.ServiceChoice
 import io.github.romanvht.byedpi.data.ServicePlan
+import io.github.romanvht.byedpi.data.SiteResult
 import io.github.romanvht.byedpi.data.StrategyResult
+import io.github.romanvht.byedpi.data.median
 
 /** Picks the best strategy for every service out of the strategy test results */
 object ServicePlanner {
@@ -11,7 +13,14 @@ object ServicePlanner {
 
     data class ServiceInput(val id: String, val name: String, val domains: List<String>)
 
-    private class Ranked(val command: String, val ok: Int, val total: Int, val overall: Double) {
+    private class Ranked(
+        val command: String,
+        val ok: Int,
+        val total: Int,
+        val overall: Double,
+        /** Median response time over the sites the rank is about, null when unknown */
+        val timeMs: Long?,
+    ) {
         val ratio: Double get() = if (total > 0) ok.toDouble() / total else 0.0
         val percent: Int get() = if (total > 0) ok * 100 / total else 0
     }
@@ -24,11 +33,14 @@ object ServicePlanner {
         return if (total > 0) ok.toDouble() / total else 0.0
     }
 
+    private fun timeMs(sites: List<SiteResult>): Long? = sites.mapNotNull { it.responseTimeMs }.median()
+
     private fun hasHostFilter(command: String): Boolean =
         StrategyComposer.parse(command).groups.any { group -> group.options.any { it.key == 'H' || it.key == 'j' } }
 
     private val order = compareByDescending<Ranked> { it.ratio }
         .thenByDescending { it.overall }
+        .thenBy(nullsLast()) { it.timeMs }
         .thenBy { StrategyComposer.groupCount(it.command) }
         .thenBy { it.command.length }
 
@@ -49,7 +61,7 @@ object ServicePlanner {
         val fallback = universal
             .map {
                 Ranked(it.command, it.siteResults.sumOf { s -> s.successCount },
-                    it.siteResults.sumOf { s -> s.totalCount }, overallScores.getValue(it.command))
+                    it.siteResults.sumOf { s -> s.totalCount }, overallScores.getValue(it.command), timeMs(it.siteResults))
             }
             .filter { it.ok > 0 }
             .sortedWith(order)
@@ -65,7 +77,7 @@ object ServicePlanner {
                 val own = result.siteResults.filter { key(it.site) in sites }
                 if (own.isEmpty()) null
                 else Ranked(result.command, own.sumOf { it.successCount }, own.sumOf { it.totalCount },
-                    overallScores.getValue(result.command))
+                    overallScores.getValue(result.command), timeMs(own))
             }.filter { it.ok > 0 }.sortedWith(order).take(MAX_CANDIDATES)
 
             val best = ranked.firstOrNull()

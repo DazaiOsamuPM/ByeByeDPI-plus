@@ -93,4 +93,23 @@ class ServicePlannerTest {
         )!!.services.single().filterDomains == listOf("youtube.com", "youtubei.googleapis.com"))
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
+
+    @Test
+    fun fasterStrategyWinsTie() {
+        val service = ServicePlanner.ServiceInput("yt", "YouTube", listOf("youtube.com", "i.ytimg.com"))
+        fun timed(cmd: String, ms: Long?) = StrategyResult(
+            command = cmd,
+            successCount = 4,
+            totalRequests = 4,
+            isCompleted = true,
+            siteResults = mutableListOf(
+                SiteResult("youtube.com", 2, 2, ms),
+                SiteResult("i.ytimg.com", 2, 2, ms),
+            ),
+        )
+        val plan = ServicePlanner.build(listOf(service),
+            listOf(timed("-s1 -a1", 900), timed("-d1 -a1", null), timed("-o1 -a1", 150)))!!
+        val choice = plan.services.single()
+        org.junit.Assert.assertEquals(listOf("-o1 -a1", "-s1 -a1", "-d1 -a1"), choice.candidates)
+    }
 }
