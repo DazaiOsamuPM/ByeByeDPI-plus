@@ -17,6 +17,7 @@ import io.github.romanvht.byedpi.data.StrategyResult
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import io.github.romanvht.byedpi.utility.ClipboardUtils
+import io.github.romanvht.byedpi.utility.formatTestResult
 
 class StrategyResultAdapter(
     private val context: Context,
@@ -145,7 +146,7 @@ class StrategyResultAdapter(
     }
 
     private fun progressText(strategy: StrategyResult): String {
-        val counts = "${strategy.successCount}/${strategy.totalRequests}"
+        val counts = context.formatTestResult(strategy.successCount, strategy.totalRequests, strategy.responseTimeMs)
         return if (strategy.skipped) context.getString(R.string.test_strategy_skipped, counts) else counts
     }
 
@@ -169,12 +170,7 @@ class StrategyResultAdapter(
     fun updateStrategies(newStrategies: List<StrategyResult>) {
         strategies.clear()
 
-        val sorted = newStrategies.sortedWith(compareByDescending<StrategyResult> { it.isCompleted }
-            .thenBy { it.skipped }
-            .thenByDescending { it.successPercentage }
-            .thenByDescending { it.successCount })
-
-        strategies.addAll(sorted)
+        strategies.addAll(newStrategies.sortedWith(StrategyResult.ORDER))
         notifyDataSetChanged()
     }
 
