@@ -1,7 +1,8 @@
 name: Upstream updates
 
-# Weekly check for new releases of the projects ByeByeDPI+ is built from.
-# Opens (or updates) one issue when something newer than the versions below is out.
+# Weekly check for ByeByeDPI changes that are not merged into this fork yet,
+# including the byedpi engine and hev-socks5-tunnel versions it uses.
+# Opens (or updates) one issue when there is something to port.
 on:
   schedule:
     - cron: '17 6 * * 1'
@@ -16,68 +17,67 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # full history to tell which ByeByeDPI commits are already merged
+          fetch-depth: 0
+
+      - name: Fetch ByeByeDPI
+        run: git fetch --no-tags https://github.com/romanvht/ByeByeDPI.git master
 
       - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const fs = require('fs');
             const { execSync } = require('child_process');
-            // Versions this repository is based on, read from the repository itself
-            const patches = fs.readFileSync('app/src/main/cpp/byedpi/PATCHES.md', 'utf8');
-            const byedpi = (patches.match(/\((\d+\.\d+(?:\.\d+)?)\)/) || [])[1];
-            const gradle = fs.readFileSync('app/build.gradle.kts', 'utf8');
-            const base = (gradle.match(/versionName = "([\d.]+)-plus/) || [])[1];
-            const hevCommit = execSync('git ls-tree HEAD app/src/main/jni/hev-socks5-tunnel').toString().split(/\s+/)[2];
-
-            const norm = v => (v || '').replace(/^v/, '');
-            const newer = (a, b) => {
-              const pa = norm(a).split(/[.-]/).map(n => parseInt(n, 10) || 0);
-              const pb = norm(b).split(/[.-]/).map(n => parseInt(n, 10) || 0);
-              for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-                if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
-              }
-              return false;
-            };
-            const latest = async (full) => {
-              const [owner, repo] = full.split('/');
-              const { data } = await github.rest.repos.getLatestRelease({ owner, repo });
-              return data;
-            };
+            const git = cmd => execSync(`git ${cmd}`).toString().trim();
+            const submodule = (ref, path) => (git(`ls-tree ${ref} ${path}`).split(/\s+/)[2] || '');
 
             const lines = [];
-            try {
-              const r = await latest('hufrea/byedpi');
-              if (byedpi && newer(r.tag_name, byedpi)) {
-                lines.push(`- **hufrea/byedpi** ${r.tag_name} (vendored ${byedpi}, see app/src/main/cpp/byedpi/PATCHES.md): ${r.html_url}`);
-              }
-            } catch (e) { core.warning(`byedpi: ${e.message}`); }
-            try {
-              const r = await latest('romanvht/ByeByeDPI');
-              if (base && newer(r.tag_name, base)) {
-                lines.push(`- **romanvht/ByeByeDPI** ${r.tag_name} (this fork is based on ${base}): ${r.html_url}`);
-              }
-            } catch (e) { core.warning(`ByeByeDPI: ${e.message}`); }
-            try {
-              const r = await latest('heiher/hev-socks5-tunnel');
-              const { data: commit } = await github.rest.repos.getCommit({ owner: 'heiher', repo: 'hev-socks5-tunnel', ref: r.tag_name });
-              if (hevCommit && commit.sha !== hevCommit) {
-                lines.push(`- **heiher/hev-socks5-tunnel** ${r.tag_name} (submodule is at ${hevCommit.slice(0, 7)}): ${r.html_url}`);
-              }
-            } catch (e) { core.warning(`hev-socks5-tunnel: ${e.message}`); }
+
+            // ByeByeDPI commits that are not merged into this fork yet
+            const missing = git('log --format=%h%x20%s HEAD..FETCH_HEAD').split('\n').filter(Boolean);
+            if (missing.length) {
+              const shown = missing.slice(0, 20).map(l => `  - ${l}`).join('\n');
+              const more = missing.length > 20 ? `\n  - ... and ${missing.length - 20} more` : '';
+              lines.push(`- **romanvht/ByeByeDPI**: ${missing.length} commit(s) not merged yet, ` +
+                `merge \`master\` of https://github.com/romanvht/ByeByeDPI\n${shown}${more}`);
+            }
+
+            // byedpi is vendored here (with the QUIC patch) but is a submodule in ByeByeDPI,
+            // a merge does not update it
+            const patches = fs.readFileSync('app/src/main/cpp/byedpi/PATCHES.md', 'utf8');
+            const vendored = (patches.match(/commit `([0-9a-f]{7,40})`/) || [])[1];
+            const upstreamByedpi = submodule('FETCH_HEAD', 'app/src/main/cpp/byedpi');
+            if (vendored && upstreamByedpi && !upstreamByedpi.startsWith(vendored)) {
+              lines.push(`- **hufrea/byedpi**: ByeByeDPI uses ${upstreamByedpi.slice(0, 7)}, the vendored copy is ` +
+                `${vendored}. Update app/src/main/cpp/byedpi and keep the patches listed in PATCHES.md: ` +
+                `https://github.com/hufrea/byedpi/compare/${vendored}...${upstreamByedpi.slice(0, 7)}`);
+            }
+
+            // hev-socks5-tunnel follows the version ByeByeDPI uses
+            const hev = 'app/src/main/jni/hev-socks5-tunnel';
+            const ourHev = submodule('HEAD', hev);
+            const upstreamHev = submodule('FETCH_HEAD', hev);
+            if (ourHev && upstreamHev && ourHev !== upstreamHev) {
+              lines.push(`- **heiher/hev-socks5-tunnel**: ByeByeDPI uses ${upstreamHev.slice(0, 7)}, ` +
+                `the submodule here is at ${ourHev.slice(0, 7)}`);
+            }
 
             if (lines.length === 0) {
               core.info('Everything is up to date');
               return;
             }
             const title = 'Upstream updates available';
-            const body = 'New upstream releases (checked automatically every week):\n\n' + lines.join('\n') +
+            const body = 'Upstream changes (checked automatically every week):\n\n' + lines.join('\n') +
               '\n\nReview the changes and port what is needed.';
             const { data: issues } = await github.rest.issues.listForRepo({
               owner: context.repo.owner, repo: context.repo.repo, state: 'open', creator: 'github-actions[bot]',
             });
             const existing = issues.find(i => i.title === title);
             if (existing) {
-              await github.rest.issues.update({ owner: context.repo.owner, repo: context.repo.repo, issue_number: existing.number, body });
+              if (existing.body !== body) {
+                await github.rest.issues.update({ owner: context.repo.owner, repo: context.repo.repo, issue_number: existing.number, body });
+              }
             } else {
               await github.rest.issues.create({ owner: context.repo.owner, repo: context.repo.repo, title, body });
             }
